@@ -53,6 +53,7 @@ end_effector_joint_id = robot.index(ee_name)  # Converts the end-effector joint 
 
 robot.initViewer(loadModel=True)  # Connects Python to Gepetto Viewer and loads the robot meshes.
 
+
 target = np.array([0.5, 0.1, 0.2])  # Defines the 3D target position of the sphere in the world frame.
 
 sphere_radius = 0.04  # Defines the radius of the target sphere.
@@ -98,6 +99,33 @@ def ik_cost(q):  # Defines the scalar cost function minimized by the inverse-kin
     return total_cost  # Returns the scalar cost to SciPy's optimizer.
 
 
+def smooth_step(s):  # Defines a smoothing function for interpolation.
+    return 3.0 * s**2 - 2.0 * s**3  # Maps s from 0 to 1 with zero velocity at start and end.
+
+
+def animate_robot_only(q_start, q_goal, number_of_samples, delay):  # Defines animation for robot motion without moving the object.
+    for s in np.linspace(0.0, 1.0, number_of_samples):  # Loops over evenly spaced values from 0 to 1.
+        alpha = smooth_step(s)  # Converts linear time s into smooth interpolation parameter alpha.
+        q = (1.0 - alpha) * q_start + alpha * q_goal  # Interpolates smoothly between start and goal configurations.
+        robot.display(q)  # Displays the robot at the current interpolated configuration.
+        robot.viewer.gui.refresh()  # Refreshes Gepetto Viewer.
+        time.sleep(delay)  # Pauses briefly so the animation is visible.
+
+
+def animate_robot_with_sphere(q_start, q_goal, number_of_samples, delay):  # Defines animation where the sphere sticks to the end-effector.
+    for s in np.linspace(0.0, 1.0, number_of_samples):  # Loops over evenly spaced values from 0 to 1.
+        alpha = smooth_step(s)  # Converts linear time s into smooth interpolation parameter alpha.
+        q = (1.0 - alpha) * q_start + alpha * q_goal  # Interpolates smoothly between start and goal configurations.
+        robot.display(q)  # Displays the robot at the current interpolated configuration.
+        ee_pos = end_effector_position(q)  # Computes the current end-effector position.
+        robot.viewer.gui.applyConfiguration(  # Moves the sphere to the end-effector position.
+            "world/sphere",  # Selects the sphere object in Gepetto Viewer.
+            (ee_pos[0], ee_pos[1], ee_pos[2], 1.0, 0.0, 0.0, 0.0)  # Sets sphere position and identity orientation.
+        )
+        robot.viewer.gui.refresh()  # Refreshes the viewer so both robot and sphere update.
+        time.sleep(delay)  # Pauses briefly so the animation is visible.
+
+
 result = minimize(  # Calls SciPy's optimizer to solve the inverse-kinematics problem.
     ik_cost,  # Passes the objective function to minimize.
     q0,  # Uses the zero configuration as the initial guess.
@@ -118,30 +146,13 @@ print("End-effector position:", end_effector_position(q_grasp))  # Prints the fi
 print("Target position:", target)  # Prints the target sphere position.
 
 
-robot.display(q_grasp)  # Displays the robot in the grasping configuration.
+animate_robot_only(q0, q_grasp, 120, 0.03)  # Smoothly animates the picking/reaching motion from q0 to q_grasp.
 
-time.sleep(1.0)  # Pauses so you can see the robot touching the sphere.
+time.sleep(0.5)  # Pauses briefly at the grasping pose.
 
 
 q_start = q_grasp.copy()  # Uses the grasping configuration as the starting point for the place trajectory.
 
 q_end = q_grasp + np.array([0.4, -0.3, 0.2, -0.4, 0.3, -0.2])  # Defines an arbitrary final configuration for the place motion.
 
-number_of_samples = 200  # Defines how many animation frames will be shown.
-
-for s in np.linspace(0.0, 1.0, number_of_samples):  # Loops over interpolation parameter s from 0 to 1.
-
-    q = (1.0 - s) * q_start + s * q_end  # Computes a straight-line trajectory in configuration space.
-
-    robot.display(q)  # Displays the robot at the current configuration q.
-
-    ee_pos = end_effector_position(q)  # Recomputes the end-effector position at this instant.
-
-    robot.viewer.gui.applyConfiguration(  # Moves the sphere to the end-effector position.
-        "world/sphere",  # Selects the sphere object.
-        (ee_pos[0], ee_pos[1], ee_pos[2], 1.0, 0.0, 0.0, 0.0)  # Sets sphere position and identity orientation.
-    )
-
-    robot.viewer.gui.refresh()  # Refreshes the viewer to show updated robot and sphere positions.
-
-    time.sleep(0.03)  # Slows the loop so the motion is visible as an animation.
+animate_robot_with_sphere(q_start, q_end, 200, 0.03)  # Smoothly animates the placing motion while the sphere sticks to the end-effector.

@@ -9,14 +9,13 @@ from pinocchio.robot_wrapper import RobotWrapper  # Imports RobotWrapper to load
 from pinocchio.utils import zero  # Imports zero() to create zero configuration vectors.
 
 
-urdf_path = "/opt/openrobots/share/ur5_description/urdf/ur5_robot.urdf"  # Stores the URDF file path of the UR5 robot.
+urdf_path = "/opt/openrobots/share/example-robot-data/robots/ur_description/urdf/ur5_robot.urdf"  # Stores the URDF file path of the UR5 robot.
 
-mesh_dir = "/opt/openrobots/share/example-robot-data/robots"  # Stores the folder where robot mesh files are searched.
+mesh_dir = "/opt/openrobots/share"  # Stores the folder where robot mesh files are searched.
 
 robot = RobotWrapper.BuildFromURDF(  # Loads the robot model from the URDF file.
     urdf_path,  # Gives Pinocchio the URDF path.
     [mesh_dir],  # Gives Pinocchio the mesh search directory as a list.
-    pin.JointModelFixed()  # Makes the robot base fixed to the world.
 )
 
 model = robot.model  # Gets the robot's kinematic/dynamic model.
