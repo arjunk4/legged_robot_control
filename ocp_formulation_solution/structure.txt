@@ -1,0 +1,29 @@
+ocp_formulation_solution/
+├── traj_opt/
+│   ├── __init__.py
+│   ├── robot_model_pinocchio.py
+│   ├── cost_function.py
+│   ├── constraint_set.py
+│   ├── transcription_strategy.py
+│   └── solver.py
+│
+├── robots/
+│   ├── __init__.py
+│   └── ur5/
+│       ├── __init__.py
+│       ├── config.py
+│       └── example-robot-data/
+│           └── robots/
+│               └── ur_description/
+│                   ├── urdf/
+│                   │   └── ur5_robot.urdf
+│                   └── meshes/
+│                       └── ur5/
+│                           ├── visual/
+│                           └── collision/
+│
+├── scripts/
+│   └── run_ur5_traj_opt.py
+│
+├── Dockerfile
+└── README.md

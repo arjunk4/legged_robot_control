@@ -1,0 +1,74 @@
+cost_function.py
+
+CostWeights
+ ├── stores Wq
+ ├── stores Wv
+ ├── stores Wu
+ ├── stores Wenergy
+ ├── stores Wterminal_q
+ ├── stores Wterminal_v
+ ├── stores w_terminal_position
+ └── stores w_terminal_orientation
+
+CostTargets
+ ├── stores q_ref
+ ├── stores v_ref
+ ├── stores q_terminal_ref
+ ├── stores v_terminal_ref
+ ├── stores target_position
+ └── stores target_orientation
+
+CostFunctionBase
+ ├── stores robot_model
+ ├── stores nq, nv, nx, nu
+ ├── stores weights
+ ├── stores targets
+ ├── default_weights()
+ ├── default_targets()
+ ├── as_vector()
+ ├── as_matrix()
+ ├── split_state()
+ ├── _validate_weights()
+ ├── _validate_targets()
+ └── quadratic_cost()
+
+RunningCost
+ ├── state_tracking_cost(x)
+ │    ├── penalizes q - q_ref
+ │    └── penalizes v - v_ref
+ │
+ ├── torque_cost(u)
+ │    └── penalizes large motor torques
+ │
+ ├── energy_cost(x, u)
+ │    └── penalizes torque × velocity effort
+ │
+ └── running_cost(x, u)
+      ├── state_tracking_cost(x)
+      ├── torque_cost(u)
+      └── energy_cost(x, u)
+
+TerminalCost
+ ├── terminal_joint_state_cost(xT)
+ │    ├── penalizes qT - q_terminal_ref
+ │    └── penalizes vT - v_terminal_ref
+ │
+ ├── terminal_position_cost(xT)
+ │    └── penalizes final end-effector position error
+ │
+ ├── terminal_orientation_cost(xT)
+ │    └── penalizes final end-effector orientation error
+ │
+ └── terminal_cost(xT)
+      ├── terminal_joint_state_cost(xT)
+      ├── terminal_position_cost(xT)
+      └── terminal_orientation_cost(xT)
+
+CostFunction
+ └── combines all above using inheritance
+
+SUMMARY:
+CostFunctionBase stores shared data and helper methods.
+RunningCost defines costs applied at every time step.
+TerminalCost defines costs applied only at the final state.
+CostFunction is the final class you import and use in the OCP script.

@@ -1,0 +1,41 @@
+solver.py
+
+SolverOptions
+ ├── stores max_iter
+ ├── stores tolerance
+ ├── stores display
+ └── stores solver_name
+
+SolverResult
+ ├── stores success
+ ├── stores message
+ ├── stores cost
+ ├── stores z_opt
+ ├── stores X_opt
+ ├── stores U_opt
+ └── stores raw_result
+
+SolverBase
+ ├── stores transcription
+ ├── stores options
+ ├── validate_nlp()
+ ├── validate_solution()
+ └── solve()
+
+ScipySLSQP
+ ├── solve()
+
+ScipyTrustConstr
+ ├── solve()
+
+IPOPT
+ └── placeholder only
+
+CrocoddylDDP
+ └── placeholder only
+
+AcadosSolver
+ └── placeholder only
+
+Solver
+ └── currently inherits ScipySLSQP

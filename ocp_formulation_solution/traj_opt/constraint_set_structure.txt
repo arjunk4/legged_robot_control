@@ -1,0 +1,53 @@
+constraint_set.py
+
+BoundaryCondition
+ ├── stores x_initial
+ ├── stores x_final
+ ├── stores final_position
+ └── stores final_orientation
+
+ConstraintTolerance
+ ├── stores dynamics_tolerance
+ ├── stores boundary_tolerance
+ ├── stores path_tolerance
+ └── stores task_tolerance
+
+ConstraintSetBase
+ ├── stores robot_model
+ ├── stores cost_function
+ ├── stores boundary_conditions
+ ├── stores tolerances
+ ├── stores nq, nv, nx, nu
+ ├── as_vector()
+ ├── as_matrix()
+ ├── split_state()
+ ├── validate_state()
+ ├── validate_control()
+ └── validate_state_control_trajectory()
+
+DynamicsConstraints
+ ├── continuous_dynamics(x, u)
+ ├── euler_step(x, u, dt)
+ ├── rk4_step(x, u, dt)
+ └── dynamics_defect(x_k, u_k, x_next, dt, integrator)
+
+PathConstraints
+ ├── state_limit_residual(x)
+ ├── control_limit_residual(u)
+ ├── path_constraints(x, u)
+
+BoundaryConstraints
+ ├── initial_state_residual(x0)
+ ├── final_state_residual(xT)
+ ├── final_position_residual(xT)
+ ├── final_orientation_residual(xT)
+ └── boundary_constraints(x0, xT)
+
+VariableBounds
+ ├── state_bounds()
+ ├── control_bounds()
+ ├── trajectory_variable_bounds(N)
+ └── variable_bounds(N)
+
+ConstraintSet
+ └── combines all above using inheritance
