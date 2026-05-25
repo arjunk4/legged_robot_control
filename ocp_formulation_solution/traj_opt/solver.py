@@ -5,7 +5,7 @@ from typing import Optional, Any, Dict, Tuple
 
 import numpy as np
 
-from robot_arm_to.traj_opt.transcription_strategy import TranscriptionStrategyBase
+from traj_opt.transcription_strategy import TranscriptionStrategyBase
 
 
 @dataclass

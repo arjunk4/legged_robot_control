@@ -5,9 +5,9 @@ from typing import Optional, Sequence, Tuple, Literal, Dict, Any
 
 import numpy as np
 
-from robot_arm_to.traj_opt.robot_model_pinocchio import RobotModelPinocchio, ArrayLike
-from robot_arm_to.traj_opt.cost_function import CostFunction
-from robot_arm_to.traj_opt.constraint_set import ConstraintSet
+from traj_opt.robot_model_pinocchio import RobotModelPinocchio, ArrayLike
+from traj_opt.cost_function import CostFunction
+from traj_opt.constraint_set import ConstraintSet
 
 
 IntegratorName = Literal["euler", "rk4"]

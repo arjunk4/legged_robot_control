@@ -5,8 +5,7 @@ from typing import Optional, Sequence, Tuple
 
 import numpy as np
 
-from robot_arm_to.traj_opt.robot_model_pinocchio import RobotModelPinocchio, ArrayLike
-
+from traj_opt.robot_model_pinocchio import RobotModelPinocchio, ArrayLike
 
 @dataclass
 class CostWeights:

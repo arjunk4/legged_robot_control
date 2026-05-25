@@ -5,8 +5,8 @@ from typing import Optional, Sequence, Tuple, Literal
 
 import numpy as np
 
-from robot_arm_to.traj_opt.robot_model_pinocchio import RobotModelPinocchio, ArrayLike
-from robot_arm_to.traj_opt.cost_function import CostFunction
+from traj_opt.robot_model_pinocchio import RobotModelPinocchio, ArrayLike
+from traj_opt.cost_function import CostFunction
 
 
 IntegratorName = Literal["euler", "rk4"]
