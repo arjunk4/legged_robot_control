@@ -4,7 +4,7 @@ FROM ubuntu:22.04
 # Prevent apt from asking interactive questions during package installation.
 ENV DEBIAN_FRONTEND=noninteractive
 
-# Install base Linux tools, Python tools, build tools, X11 test apps, and MuJoCo/OpenGL runtime dependencies.
+# Install base Linux tools, Python tools, build tools, X11 test apps, MuJoCo/OpenGL runtime dependencies, and XML parsing dependencies.
 RUN apt update && apt install -y \
     lsb-release \
     curl \
@@ -18,7 +18,10 @@ RUN apt update && apt install -y \
     ipython3 \
     build-essential \
     cmake \
+    pkg-config \
     x11-apps \
+    libtinyxml2-dev \
+    liburdfdom-dev \
     libglfw3 \
     libglfw3-dev \
     libglew-dev \
@@ -67,14 +70,14 @@ ENV LD_LIBRARY_PATH=/opt/openrobots/lib:$LD_LIBRARY_PATH
 # Add OpenRobots CMake package paths so CMake can locate robotics packages.
 ENV CMAKE_PREFIX_PATH=/opt/openrobots:$CMAKE_PREFIX_PATH
 
-# Set MuJoCo to use OSMesa for headless/offscreen rendering inside Docker by default.
-ENV MUJOCO_GL=osmesa
+# Set MuJoCo to use GLFW by default so GUI viewer windows can open.
+ENV MUJOCO_GL=glfw
 
 # Set the default project working directory inside the container.
 WORKDIR /workspace
 
-# Add the workspace and OpenRobots Python 3.10 packages to Python's module search path.
-ENV PYTHONPATH=/workspace:/opt/openrobots/lib/python3.10/site-packages:$PYTHONPATH
+# Add the workspace, traj_opt module folder, and OpenRobots Python 3.10 packages to Python's module search path.
+ENV PYTHONPATH=/workspace:/workspace/traj_opt:/opt/openrobots/lib/python3.10/site-packages:$PYTHONPATH
 
 # Start an interactive bash shell when the container runs.
 CMD ["/bin/bash"]
