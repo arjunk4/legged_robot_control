@@ -482,13 +482,98 @@ class RobotVisualization(RobotLimitsMixin):  # Defines visualization and simulat
                 "MuJoCo is not installed. Install it with: pip3 install mujoco"
             )  # Ends error message.
 
-    def convert_urdf_to_mjcf(self, output_path: str | Path) -> Path:  # Converts current URDF to MJCF.
-        self.require_mujoco()  # Ensures MuJoCo is available.
+    def convert_urdf_to_mjcf(self, output_path: str | Path) -> Path:
+        """
+        Converts the robot's URDF into MJCF.
+
+        This function first creates a MuJoCo-safe URDF with resolved mesh paths,
+        then loads it into MuJoCo and saves the resulting MJCF.
+        """
+
+        self.require_mujoco()  # Ensures MuJoCo is installed and available.
+
+        safe_urdf_path = self.create_mujoco_safe_urdf(  # Creates a temporary MuJoCo-compatible URDF.
+            "mujoco_safe_robot.urdf"
+        )
+
+        return self.convert_urdf_to_mjcf_from_path(  # Converts the safe URDF into MJCF.
+            input_urdf_path=safe_urdf_path,
+            output_mjcf_path=output_path,
+        )
+    
+    def create_mujoco_safe_urdf(self, output_path: str | Path,) -> Path:
+        """
+        Creates a copy of the URDF where package:// mesh paths are replaced
+        with absolute filesystem paths that MuJoCo can understand.
+        """
+
         output_path = Path(output_path).expanduser().resolve()  # Resolves output path.
-        output_path.parent.mkdir(parents=True, exist_ok=True)  # Creates parent directory if needed.
-        model = mujoco.MjModel.from_xml_path(str(self.urdf_path))  # Loads URDF into MuJoCo internal model.
-        mujoco.mj_saveLastXML(str(output_path), model)  # Saves compiled model as MJCF XML.
-        return output_path  # Returns generated MJCF path.
+
+        output_path.parent.mkdir(  # Creates output directory if necessary.
+            parents=True,
+            exist_ok=True,
+        )
+
+        urdf_text = self.urdf_path.read_text(  # Reads original URDF.
+            encoding="utf-8"
+        )
+
+        for mesh_dir in self.mesh_dirs:  # Iterates through all configured mesh directories.
+
+            mesh_dir = Path(mesh_dir).expanduser().resolve()  # Converts to absolute path.
+
+            example_robot_data_root = mesh_dir / "example-robot-data"  # Constructs candidate example-robot-data path.
+
+            if example_robot_data_root.exists():  # Checks whether example-robot-data exists.
+
+                urdf_text = urdf_text.replace(  # Replaces example-robot-data package URI.
+                    "package://example-robot-data/",
+                    str(example_robot_data_root) + "/",
+                )
+
+        urdf_text = urdf_text.replace(  # Handles generic package:// URIs as a fallback.
+            "package://",
+            str(Path(self.mesh_dirs[0]).resolve()) + "/",
+        )
+
+        output_path.write_text(  # Writes modified URDF to disk.
+            urdf_text,
+            encoding="utf-8",
+        )
+
+        return output_path  # Returns path to generated URDF.
+    
+    def convert_urdf_to_mjcf_from_path(self,input_urdf_path: str | Path,output_mjcf_path: str | Path,) -> Path:
+        """
+        Converts any URDF file into MJCF using MuJoCo.
+        """
+
+        self.require_mujoco()  # Ensures MuJoCo is available.
+
+        input_urdf_path = Path(input_urdf_path).expanduser().resolve()  # Resolves URDF path.
+
+        output_mjcf_path = Path(output_mjcf_path).expanduser().resolve()  # Resolves MJCF output path.
+
+        if not input_urdf_path.exists():  # Verifies URDF exists.
+            raise FileNotFoundError(
+                f"Input URDF file not found: {input_urdf_path}"
+            )
+
+        output_mjcf_path.parent.mkdir(  # Creates output directory if necessary.
+            parents=True,
+            exist_ok=True,
+        )
+
+        model = mujoco.MjModel.from_xml_path(  # Loads URDF into MuJoCo.
+            str(input_urdf_path)
+        )
+
+        mujoco.mj_saveLastXML(  # Saves MuJoCo model as MJCF.
+            str(output_mjcf_path),
+            model,
+        )
+
+        return output_mjcf_path  # Returns generated MJCF path.
 
     def init_mujoco(self, model_path: Optional[str | Path] = None, render_mode: RenderMode = "none") -> None:  # Initializes MuJoCo.
         self.require_mujoco()  # Ensures MuJoCo is installed.

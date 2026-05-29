@@ -204,7 +204,7 @@ print("Final velocity norm:", np.linalg.norm(v_final))  # Prints final stopping 
 
 print("Max torque used:", np.max(np.abs(U_opt)))  # Prints largest torque magnitude.
 
-
+'''
 # ---------------------------------------------------------------------
 # 10. Visualize with Gepetto Viewer if available
 # ---------------------------------------------------------------------
@@ -222,3 +222,37 @@ if use_viewer:  # Runs visualization block only if enabled.
 
     except Exception as exc:  # Catches viewer errors.
         print("Visualization skipped because Gepetto failed:", exc)  # Prints reason.
+'''
+# ---------------------------------------------------------------------
+# 10. Visualize with MuJoCo Viewer if available
+# ---------------------------------------------------------------------
+
+use_mujoco_viewer = True  # Set False if running headless or without GUI forwarding.
+
+if use_mujoco_viewer:  # Runs MuJoCo visualization only if enabled.
+    try:  # Tries to initialize and run MuJoCo visualization.
+
+        mjcf_path = robot_model.convert_urdf_to_mjcf("ur5_mujoco_generated.xml")   # Creates a MuJoCo-safe URDF and converts it automatically.
+
+        robot_model.init_mujoco(  # Initializes MuJoCo using the generated MJCF file.
+            model_path=mjcf_path,  # Gives MuJoCo the converted MJCF model.
+            render_mode="viewer",  # Opens the MuJoCo passive viewer window.
+        )
+
+        q_traj = X_opt[:, : robot_model.nq]  # Extracts optimized joint-position trajectory.
+
+        v_traj = X_opt[:, robot_model.nq :]  # Extracts optimized joint-velocity trajectory.
+
+        robot_model.mujoco_play_trajectory(  # Plays the optimized trajectory in MuJoCo.
+            q_traj=q_traj,  # Sends joint-position trajectory to MuJoCo.
+            v_traj=v_traj,  # Sends joint-velocity trajectory to MuJoCo.
+            dt=0.08,  # Uses the same playback pause as the old Gepetto viewer block.
+            realtime=True,  # Sleeps between frames so the viewer animation is visible.
+        )
+
+        input("Press Enter to close MuJoCo viewer...")  # Keeps viewer open until you press Enter.
+
+        robot_model.close_mujoco_viewer()  # Closes the MuJoCo viewer cleanly.
+
+    except Exception as exc:  # Catches MuJoCo viewer errors.
+        print("MuJoCo visualization skipped because it failed:", exc)  # Prints reason.
