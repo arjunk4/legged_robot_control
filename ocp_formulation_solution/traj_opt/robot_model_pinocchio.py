@@ -67,10 +67,10 @@ class RobotModelBase:
       Pinocchio's MJCF loader.
     """
 
-    def __init__(
-        self,
-        model_path: str | Path | None = None,  # Receives the generic robot model path.
-        urdf_path: str | Path | None = None,  # Backward-compatible URDF path argument.
+    def __init__(  # Defines the robot constructor.
+        self,  # Refers to the current object.
+        model_path: str | Path | None = None,  # Receives either a URDF or MJCF model path.
+        urdf_path: str | Path | None = None,  # Keeps old URDF argument for backward compatibility.
         mesh_dirs: Optional[Sequence[str | Path]] = None,  # Receives optional mesh directories.
         end_effector_name: Optional[str] = None,  # Receives optional end-effector joint/frame name.
         torque_limit: float | ArrayLike = 100.0,  # Receives scalar/vector torque limit.
@@ -78,60 +78,60 @@ class RobotModelBase:
         ignore_gravity: bool = False,  # Allows disabling gravity in Pinocchio.
         load_visual_model: bool = True,  # Controls whether visual model is loaded.
         load_collision_model: bool = True,  # Controls whether collision model is loaded.
-    ) -> None:
+    ) -> None:  # Indicates this constructor returns nothing.
 
-        if model_path is None and urdf_path is None:  # Checks that at least one model path was provided.
-            raise ValueError("Provide either model_path or urdf_path.")  # Raises missing path error.
+        if model_path is None and urdf_path is None:  # Checks that at least one model path is provided.
+            raise ValueError("Provide either model_path or urdf_path.")  # Raises clear error.
 
-        if model_path is not None and urdf_path is not None:  # Checks ambiguous double input.
-            raise ValueError("Provide only one of model_path or urdf_path, not both.")  # Raises ambiguity error.
+        if model_path is None:  # Checks whether only old urdf_path was provided.
+            model_path = urdf_path  # Uses urdf_path as the general model path.
 
-        self.model_path = Path(model_path if model_path is not None else urdf_path).expanduser().resolve()  # Stores absolute model path.
+        self.model_path = Path(model_path).expanduser().resolve()  # Stores absolute model path.
+
+        self.urdf_path = self.model_path if self.model_path.suffix.lower() == ".urdf" else None  # Stores URDF path only for URDF models.
+
+        self.model_format = self._detect_model_format(self.model_path)  # Detects whether file is URDF or MJCF.
 
         if not self.model_path.exists():  # Checks that the model file exists.
-            raise FileNotFoundError(f"Robot model file not found: {self.model_path}")  # Raises file-not-found error.
-
-        self.model_file_type = self._detect_model_file_type(self.model_path)  # Detects URDF or MJCF from suffix/content.
-
-        self.urdf_path = self.model_path if self.model_file_type == "urdf" else None  # Stores URDF path only for URDF models.
-
-        self.mjcf_path = self.model_path if self.model_file_type == "mjcf" else None  # Stores MJCF path only for MJCF models.
+            raise FileNotFoundError(f"Robot model file not found: {self.model_path}")  # Raises file error.
 
         if mesh_dirs is None:  # Checks whether mesh directories were omitted.
             mesh_dirs = [self.model_path.parent]  # Uses model parent directory as default mesh path.
 
-        self.mesh_dirs = [str(Path(p).expanduser()) for p in mesh_dirs]  # Stores mesh directories as strings.
+        self.mesh_dirs = [str(Path(p).expanduser().resolve()) for p in mesh_dirs]  # Stores absolute mesh dirs.
 
-        try:  # Tries to load model into Pinocchio.
-            self.robot = self._build_pinocchio_robot(  # Builds Pinocchio RobotWrapper from URDF or MJCF.
-                model_path=self.model_path,  # Passes model path.
-                model_file_type=self.model_file_type,  # Passes detected model type.
-                mesh_dirs=self.mesh_dirs,  # Passes mesh directories.
-            )  # Ends Pinocchio robot build.
-        except Exception as exc:  # Catches model loading errors.
-            raise RuntimeError(  # Raises clearer loading error.
-                f"Failed to load robot model '{self.model_path}' as {self.model_file_type.upper()}."
-            ) from exc  # Keeps original exception context.
+        self.robot = self._build_robot_wrapper_from_model_file(  # Loads Pinocchio RobotWrapper from URDF or MJCF.
+            model_path=self.model_path,  # Passes model file path.
+            model_format=self.model_format,  # Passes detected file format.
+            mesh_dirs=self.mesh_dirs,  # Passes mesh directories.
+        )  # Ends RobotWrapper construction.
 
         self.model = self.robot.model  # Stores Pinocchio model.
+
         self.data = self.model.createData()  # Creates Pinocchio data object.
 
-        self.visual_model = self.robot.visual_model if load_visual_model else None  # Stores visual model if requested.
-        self.collision_model = self.robot.collision_model if load_collision_model else None  # Stores collision model if requested.
+        self.visual_model = self.robot.visual_model if load_visual_model else None  # Stores visual model.
+
+        self.collision_model = self.robot.collision_model if load_collision_model else None  # Stores collision model.
 
         self.nq = int(self.model.nq)  # Stores configuration dimension.
+
         self.nv = int(self.model.nv)  # Stores velocity dimension.
+
         self.nx = self.nq + self.nv  # Stores state dimension.
-        self.nu = self.nv  # Uses velocity dimension as default control dimension.
+
+        self.nu = self.nv  # Stores default control dimension.
 
         if ignore_gravity:  # Checks if gravity should be disabled.
-            self.model.gravity.linear[:] = 0.0  # Sets Pinocchio gravity to zero.
+            self.model.gravity.linear[:] = 0.0  # Sets Pinocchio gravity vector to zero.
 
         self.ignore_gravity = bool(ignore_gravity)  # Stores gravity flag.
 
         self.end_effector_name = self._resolve_end_effector_name(end_effector_name)  # Resolves end-effector name.
-        self.end_effector_joint_id = self._get_joint_id_if_exists(self.end_effector_name)  # Gets joint ID if available.
-        self.end_effector_frame_id = self._get_frame_id_if_exists(self.end_effector_name)  # Gets frame ID if available.
+
+        self.end_effector_joint_id = self._get_joint_id_if_exists(self.end_effector_name)  # Gets joint ID if valid.
+
+        self.end_effector_frame_id = self._get_frame_id_if_exists(self.end_effector_name)  # Gets frame ID if valid.
 
         self.limits = self._build_limits(  # Builds position, velocity, and torque limits.
             torque_limit=torque_limit,  # Passes torque limit.
@@ -139,11 +139,62 @@ class RobotModelBase:
         )  # Ends limit construction.
 
         self.viewer_initialized = False  # Tracks Gepetto viewer status.
+
         self.mujoco_model = None  # Stores MuJoCo model after initialization.
+
         self.mujoco_data = None  # Stores MuJoCo data after initialization.
+
         self.mujoco_viewer = None  # Stores MuJoCo viewer handle after initialization.
+
         self.mujoco_initialized = False  # Tracks MuJoCo initialization status.
+
         self.mujoco_source_path: Optional[Path] = None  # Stores MuJoCo XML/URDF source path.
+
+    def _detect_model_format(self, model_path: Path) -> str:  # Detects model format from file extension.
+        suffix = model_path.suffix.lower()  # Reads lowercase file extension.
+
+        if suffix == ".urdf":  # Checks for URDF.
+            return "urdf"  # Returns URDF format.
+
+        if suffix == ".xml":  # Checks for XML.
+            return "mjcf"  # Treats XML as MuJoCo MJCF.
+
+        raise ValueError(  # Raises unsupported format error.
+            f"Unsupported robot model format '{suffix}'. Use .urdf or .xml."
+        )  # Ends error message.
+
+
+    def _build_robot_wrapper_from_model_file(  # Builds Pinocchio RobotWrapper from URDF or MJCF.
+        self,  # Refers to current object.
+        model_path: Path,  # Receives model path.
+        model_format: str,  # Receives detected model format.
+        mesh_dirs: Sequence[str],  # Receives mesh directories.
+    ) -> RobotWrapper:  # Returns Pinocchio RobotWrapper.
+
+        try:  # Tries to load model.
+            if model_format == "urdf":  # Checks URDF case.
+                return RobotWrapper.BuildFromURDF(  # Builds from URDF.
+                    str(model_path),  # Passes URDF path.
+                    list(mesh_dirs),  # Passes mesh directories.
+                )  # Ends URDF build.
+
+            if model_format == "mjcf":  # Checks MJCF case.
+                if not hasattr(RobotWrapper, "BuildFromMJCF"):  # Checks Pinocchio version support.
+                    raise RuntimeError(  # Raises clear version error.
+                        "This Pinocchio installation does not provide "
+                        "RobotWrapper.BuildFromMJCF. Install Pinocchio >= 3.2.0."
+                    )  # Ends error.
+
+                return RobotWrapper.BuildFromMJCF(  # Builds from MuJoCo MJCF.
+                    str(model_path),  # Passes MJCF path.
+                )  # Ends MJCF build.
+
+        except Exception as exc:  # Catches loading errors.
+            raise RuntimeError(  # Raises clearer error.
+                f"Failed to load {model_format.upper()} robot model from: {model_path}"
+            ) from exc  # Keeps original exception.
+
+        raise ValueError(f"Unsupported model format: {model_format}")  # Raises fallback error.
 
     def _detect_model_file_type(self, model_path: Path) -> ModelFileType:
         """
@@ -318,23 +369,21 @@ class RobotModelBase:
     def joint_names(self) -> list[str]:  # Returns Pinocchio joint names.
         return list(self.model.names)  # Converts model names to list.
 
-    def print_summary(self) -> None:
+    def print_summary(self) -> None:  # Prints robot summary.
         print("Robot summary")  # Prints title.
         print("-------------")  # Prints separator.
-        print(f"model path = {self.model_path}")  # Prints generic model path.
-        print(f"model type = {self.model_file_type}")  # Prints detected model file type.
-        print(f"URDF path = {self.urdf_path}")  # Prints URDF path if applicable.
-        print(f"MJCF path = {self.mjcf_path}")  # Prints MJCF path if applicable.
-        print(f"mesh_dirs = {self.mesh_dirs}")  # Prints mesh directories.
+        print(f"model_path = {self.model_path}")  # Prints general model path.
+        print(f"model_format = {self.model_format}")  # Prints model format.
+        print(f"mesh_dirs = {self.mesh_dirs}")  # Prints mesh dirs.
         print(f"nq = {self.nq}")  # Prints nq.
         print(f"nv = {self.nv}")  # Prints nv.
         print(f"nx = {self.nx}")  # Prints nx.
         print(f"nu = {self.nu}")  # Prints nu.
         print(f"end_effector_name = {self.end_effector_name}")  # Prints end-effector name.
-        print(f"end_effector_joint_id = {self.end_effector_joint_id}")  # Prints end-effector joint ID.
-        print(f"end_effector_frame_id = {self.end_effector_frame_id}")  # Prints end-effector frame ID.
-        print("joint names:")  # Prints heading.
-        for name in self.model.names:  # Iterates through joint names.
+        print(f"end_effector_joint_id = {self.end_effector_joint_id}")  # Prints joint ID.
+        print(f"end_effector_frame_id = {self.end_effector_frame_id}")  # Prints frame ID.
+        print("joint names:")  # Prints joint-list heading.
+        for name in self.model.names:  # Iterates through Pinocchio joint names.
             print(f"  - {name}")  # Prints each joint name.
 
 
@@ -651,23 +700,35 @@ class RobotVisualization(RobotLimitsMixin):  # Defines visualization and simulat
 
         return output_mjcf_path  # Returns generated MJCF path.
 
-    def init_mujoco(self, model_path: Optional[str | Path] = None, render_mode: RenderMode = "none") -> None:  # Initializes MuJoCo.
+    def init_mujoco(  # Initializes MuJoCo.
+        self,  # Refers to current object.
+        model_path: Optional[str | Path] = None,  # Receives optional MuJoCo model path.
+        render_mode: RenderMode = "none",  # Receives rendering mode.
+    ) -> None:  # Returns nothing.
+
         self.require_mujoco()  # Ensures MuJoCo is installed.
 
         if model_path is None:  # Checks whether model path was omitted.
-            model_path = self.urdf_path  # Uses current URDF as MuJoCo source.
+            model_path = self.model_path  # Uses same model file used by Pinocchio.
 
         self.mujoco_source_path = Path(model_path).expanduser().resolve()  # Stores resolved MuJoCo source path.
 
         if not self.mujoco_source_path.exists():  # Checks source file exists.
             raise FileNotFoundError(f"MuJoCo model file not found: {self.mujoco_source_path}")  # Raises file error.
 
-        self.mujoco_model = mujoco.MjModel.from_xml_path(str(self.mujoco_source_path))  # Loads MuJoCo model.
+        self.mujoco_model = mujoco.MjModel.from_xml_path(  # Loads URDF or MJCF into MuJoCo.
+            str(self.mujoco_source_path)
+        )  # Ends MuJoCo model loading.
+
         self.mujoco_data = mujoco.MjData(self.mujoco_model)  # Creates MuJoCo data object.
+
         self.mujoco_initialized = True  # Marks MuJoCo as initialized.
 
         if render_mode == "viewer":  # Checks whether viewer should be opened.
-            self.mujoco_viewer = mujoco.viewer.launch_passive(self.mujoco_model, self.mujoco_data)  # Opens passive viewer.
+            self.mujoco_viewer = mujoco.viewer.launch_passive(  # Opens passive MuJoCo viewer.
+                self.mujoco_model,  # Passes MuJoCo model.
+                self.mujoco_data,  # Passes MuJoCo data.
+            )  # Ends viewer launch.
 
     def close_mujoco_viewer(self) -> None:  # Closes MuJoCo viewer if open.
         if self.mujoco_viewer is not None:  # Checks viewer handle exists.

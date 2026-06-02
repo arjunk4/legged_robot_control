@@ -4,7 +4,7 @@ FROM ubuntu:22.04
 # Prevent apt from asking interactive questions during package installation.
 ENV DEBIAN_FRONTEND=noninteractive
 
-# Install base Linux tools, Python tools, build tools, X11 test apps, MuJoCo/OpenGL runtime dependencies, and XML parsing dependencies.
+# Install base Linux tools, Python tools, build tools, X11 GUI tools, MuJoCo/OpenGL runtime dependencies, and XML/model parsing dependencies.
 RUN apt update && apt install -y \
     lsb-release \
     curl \
@@ -32,6 +32,11 @@ RUN apt update && apt install -y \
     libxrender1 \
     libxext6 \
     libx11-6 \
+    libxi6 \
+    libxinerama1 \
+    libxcursor1 \
+    libxrandr2 \
+    libxxf86vm1 \
     && rm -rf /var/lib/apt/lists/*
 
 # Create the directory where the robotpkg signing key will be stored.
@@ -49,6 +54,9 @@ RUN apt update && apt install -y \
     robotpkg-py310-qt5-gepetto-viewer \
     robotpkg-py310-qt5-gepetto-viewer-corba \
     && rm -rf /var/lib/apt/lists/*
+
+# Upgrade pip so Python wheels install more reliably.
+RUN python3 -m pip install --no-cache-dir --upgrade pip
 
 # Install Python numerical, plotting, optimization, and MuJoCo packages.
 RUN pip3 install --no-cache-dir \
@@ -70,7 +78,7 @@ ENV LD_LIBRARY_PATH=/opt/openrobots/lib:$LD_LIBRARY_PATH
 # Add OpenRobots CMake package paths so CMake can locate robotics packages.
 ENV CMAKE_PREFIX_PATH=/opt/openrobots:$CMAKE_PREFIX_PATH
 
-# Set MuJoCo to use GLFW by default so GUI viewer windows can open.
+# Set MuJoCo to use GLFW by default so GUI viewer windows can open through X11/WSLg.
 ENV MUJOCO_GL=glfw
 
 # Set the default project working directory inside the container.
