@@ -2,6 +2,7 @@
 
 This repository contains code for State-Of-The-Art model-based legged robot control paradigms.
 The repository is divided into folders with the following contents:
+
     1. Papers read - contains research papers and articles that have been read and inferred from.
 
     2. Robots - contains URDF/ MJCF/ similar files storing geometry and mesh data for different robots.
@@ -16,8 +17,3 @@ The repository is divided into folders with the following contents:
         e. Solver - implements the solution technique to solving the discretized OCP (SQP, MIP...)
         
     5. Dockerfile - containerizes dependencies from Pinocchio, MuJoCo, Gepetto, and Python, enabling code-reproduction and usage by anyone.
-
-## Current contents
-
-- `pinocchio_exercises/directgeom_ur5.py`
-- `pinocchio_exercises/pick_and_place.py'
