@@ -1,0 +1,184 @@
+robot_model_pinocchio.py
+
+RobotLimits
+ ├── stores q_min
+ ├── stores q_max
+ ├── stores v_min
+ ├── stores v_max
+ ├── stores u_min
+ └── stores u_max
+
+MujocoValidationResult
+ ├── stores q_sim
+ ├── stores v_sim
+ ├── stores q_ref
+ ├── stores v_ref
+ ├── stores tracking_error_rms
+ ├── stores final_q_error_norm
+ ├── stores fell_below_height
+ └── stores final_time
+
+RobotModelBase
+ ├── stores model_path
+ ├── stores urdf_path
+ ├── stores model_format
+ ├── stores mesh_dirs
+ ├── stores robot
+ ├── stores model
+ ├── stores data
+ ├── stores visual_model
+ ├── stores collision_model
+ ├── stores nq, nv, nx, nu
+ ├── stores ignore_gravity
+ ├── stores end_effector_name
+ ├── stores end_effector_joint_id
+ ├── stores end_effector_frame_id
+ ├── stores limits
+ ├── stores viewer_initialized
+ ├── stores mujoco_model
+ ├── stores mujoco_data
+ ├── stores mujoco_viewer
+ ├── stores mujoco_initialized
+ ├── stores mujoco_source_path
+ ├── _detect_model_format(model_path)
+ │    └── detects .urdf or .xml/.mjcf model file type
+ │
+ ├── _build_robot_wrapper_from_model_file(model_path, model_format, mesh_dirs)
+ │    └── loads URDF using BuildFromURDF or MJCF using BuildFromMJCF
+ │
+ ├── _detect_model_file_type(model_path)
+ │    └── detects URDF/MJCF from extension and XML contents
+ │
+ ├── _build_pinocchio_robot(model_path, model_file_type, mesh_dirs)
+ │    └── alternative helper for loading URDF/MJCF into Pinocchio
+ │
+ ├── as_vector()
+ ├── split_state()
+ ├── make_state()
+ ├── zero_configuration()
+ ├── zero_velocity()
+ ├── zero_state()
+ ├── zero_control()
+ ├── _resolve_end_effector_name()
+ ├── _get_joint_id_if_exists()
+ ├── _get_frame_id_if_exists()
+ ├── _scalar_or_vector_limit()
+ ├── _build_limits()
+ ├── joint_names()
+ └── print_summary()
+
+RobotKinematics
+ ├── forward_kinematics(q)
+ │    └── computes end-effector SE3 pose
+ │
+ ├── end_effector_position(q)
+ │    └── returns end-effector translation
+ │
+ ├── end_effector_rotation(q)
+ │    └── returns end-effector rotation matrix
+ │
+ ├── end_effector_quaternion_xyzw(q)
+ │    └── returns end-effector quaternion
+ │
+ ├── frame_jacobian(q)
+ │    └── computes end-effector Jacobian
+ │
+ └── ik_position_cost(q, target_position)
+      └── returns simple IK position-error cost
+
+RobotDynamics
+ ├── dynamics(x, u)
+ │    └── computes xdot = [v, qdd]
+ │
+ ├── acceleration(q, v, u)
+ │    └── computes qdd using ABA
+ │
+ ├── mass_matrix(q)
+ │    └── computes M(q) using CRBA
+ │
+ ├── nonlinear_effects(q, v)
+ │    └── computes C(q,v)v + g(q)
+ │
+ ├── gravity_torque(q)
+ │    └── computes g(q)
+ │
+ └── inverse_dynamics(q, v, qdd)
+      └── computes torque using RNEA
+
+RobotLimitsMixin
+ ├── get_limits()
+ ├── position_limits()
+ ├── velocity_limits()
+ ├── torque_limits()
+ ├── clip_configuration(q)
+ ├── is_state_within_limits(x)
+ └── is_control_within_limits(u)
+
+RobotVisualization
+ ├── init_viewer()
+ │    └── connects Python to Gepetto Viewer
+ │
+ ├── display(q)
+ │    └── displays robot configuration in Gepetto
+ │
+ ├── require_mujoco()
+ │    └── checks that MuJoCo is installed
+ │
+ ├── convert_urdf_to_mjcf(output_path)
+ │    └── creates MuJoCo-safe URDF and converts it to MJCF
+ │
+ ├── create_mujoco_safe_urdf(output_path)
+ │    └── replaces package:// mesh paths with absolute paths
+ │
+ ├── convert_urdf_to_mjcf_from_path(input_urdf_path, output_mjcf_path)
+ │    └── converts a given URDF file into MJCF using MuJoCo
+ │
+ ├── init_mujoco(model_path, render_mode)
+ │    └── loads URDF/MJCF into MuJoCo and optionally opens viewer
+ │
+ ├── close_mujoco_viewer()
+ │    └── closes MuJoCo viewer
+ │
+ ├── _require_mujoco_initialized()
+ │    └── checks that MuJoCo model and data exist
+ │
+ ├── assert_mujoco_pinocchio_dimensions()
+ │    └── checks Pinocchio nq/nv match MuJoCo nq/nv
+ │
+ ├── mujoco_set_state(q, v)
+ │    └── writes q and v into MuJoCo state
+ │
+ ├── mujoco_get_state()
+ │    └── reads q and v from MuJoCo state
+ │
+ ├── mujoco_forward()
+ │    └── runs MuJoCo forward computation without stepping time
+ │
+ ├── mujoco_step(u, n_steps)
+ │    └── applies control and steps MuJoCo simulation
+ │
+ ├── mujoco_display(q, v)
+ │    └── displays one configuration in MuJoCo
+ │
+ ├── mujoco_play_trajectory(q_traj, v_traj, dt, realtime)
+ │    └── plays an optimized trajectory in MuJoCo
+ │
+ ├── mujoco_rollout(q0, v0, u_traj, n_substeps)
+ │    └── simulates future states under a control sequence
+ │
+ └── mujoco_validate_trajectory(q_ref, v_ref, u_traj)
+      └── validates playback or rollout against a reference trajectory
+
+RobotModelPinocchio
+ └── combines all above using inheritance
+
+
+SUMMARY:
+RobotLimits stores position, velocity, and torque/control bounds.
+MujocoValidationResult stores outputs from MuJoCo playback, rollout, and validation.
+RobotModelBase loads either URDF or MJCF, builds the Pinocchio robot model, and stores shared robot data.
+RobotKinematics handles FK, end-effector pose, Jacobians, and simple IK cost.
+RobotDynamics handles torque/acceleration-based robot dynamics.
+RobotLimitsMixin handles joint, velocity, and torque/control bounds.
+RobotVisualization handles Gepetto display, MuJoCo loading, MuJoCo playback, MuJoCo rollout, and MuJoCo validation.
+RobotModelPinocchio is the final class you import and use.
