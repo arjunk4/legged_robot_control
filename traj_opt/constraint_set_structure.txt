@@ -12,6 +12,19 @@ ConstraintTolerance
  ├── stores path_tolerance
  └── stores task_tolerance
 
+ContactConstraintConfig
+ ├── stores contact_schedule
+ ├── stores friction_coefficient
+ ├── stores ground_height
+ └── stores swing_clearance
+
+QuadrupedConstraintTolerance
+ ├── stores stance_height_tolerance
+ ├── stores stance_velocity_tolerance
+ ├── stores swing_clearance_tolerance
+ ├── stores force_tolerance
+ └── stores inverse_dynamics_tolerance
+
 ConstraintSetBase
  ├── stores robot_model
  ├── stores cost_function
@@ -21,6 +34,8 @@ ConstraintSetBase
  ├── as_vector()
  ├── as_matrix()
  ├── split_state()
+ ├── _validate_boundary_conditions()
+ ├── _validate_tolerances()
  ├── validate_state()
  ├── validate_control()
  └── validate_state_control_trajectory()
@@ -29,12 +44,14 @@ DynamicsConstraints
  ├── continuous_dynamics(x, u)
  ├── euler_step(x, u, dt)
  ├── rk4_step(x, u, dt)
- └── dynamics_defect(x_k, u_k, x_next, dt, integrator)
+ ├── integrate(x, u, dt, integrator)
+ ├── dynamics_defect(x_k, u_k, x_next, dt, integrator)
+ └── dynamics_constraints(X, U, dt, integrator)
 
 PathConstraints
  ├── state_limit_residual(x)
  ├── control_limit_residual(u)
- ├── path_constraints(x, u)
+ └── path_constraints(X, U)
 
 BoundaryConstraints
  ├── initial_state_residual(x0)
@@ -50,4 +67,31 @@ VariableBounds
  └── variable_bounds(N)
 
 ConstraintSet
- └── combines all above using inheritance
+ └── combines base dynamics, path, boundary, and variable-bound constraints
+
+QuadrupedContactConstraintsMixin
+ ├── unpack_lambda(lambda_flat)
+ ├── stance_foot_height_residual(q, foot_name)
+ ├── stance_foot_velocity_residual(q, v, foot_name)
+ ├── swing_foot_clearance_residual(q, foot_name)
+ ├── swing_foot_force_residual(lambda_dict, foot_name)
+ ├── normal_force_residual(lambda_dict, foot_name)
+ ├── linear_friction_cone_residuals(lambda_dict, foot_name)
+ ├── inverse_dynamics_contact_residual(x, qdd, u, lambda_flat)
+ └── contact_constraints_at_node(x, qdd, u, lambda_flat, k)
+
+QuadrupedVariableBoundsMixin
+ ├── contact_force_bounds()
+ └── quadruped_node_variable_bounds()
+
+QuadrupedConstraintSet
+ └── combines quadruped contact constraints, quadruped bounds, and existing ConstraintSet
+
+
+SUMMARY:
+Existing ConstraintSet remains usable for fixed-base UR5-style OCPs.
+ContactConstraintConfig stores contact schedule, friction, ground height, and swing clearance.
+QuadrupedConstraintTolerance stores contact-specific numerical tolerances.
+QuadrupedContactConstraintsMixin adds stance, swing, friction, contact-force, and inverse-dynamics residuals.
+QuadrupedVariableBoundsMixin adds λ/contact-force bounds.
+QuadrupedConstraintSet is the final class for quadruped contact-aware constraint evaluation.

@@ -50,6 +50,29 @@ class CostTargets:
     target_position: Optional[np.ndarray] = None
     target_orientation: Optional[np.ndarray] = None
 
+@dataclass
+class QuadrupedCostWeights:
+    w_com_tracking: float = 100.0
+    w_com_velocity: float = 10.0
+    w_base_orientation: float = 20.0
+    w_swing_foot_tracking: float = 50.0
+    w_foot_clearance: float = 100.0
+    w_torque: float = 1e-2
+    w_energy: float = 1e-3
+    w_joint_regularization: float = 1e-2
+    w_terminal_forward_distance: float = 500.0
+
+
+@dataclass
+class QuadrupedCostTargets:
+    com_ref: Optional[np.ndarray] = None
+    com_velocity_ref: Optional[np.ndarray] = None
+    base_orientation_ref: Optional[np.ndarray] = None
+    swing_foot_ref: Optional[dict[str, np.ndarray]] = None
+    q_nominal: Optional[np.ndarray] = None
+    target_forward_distance: Optional[float] = None
+    swing_clearance: float = 0.03
+
 
 class CostFunctionBase:
     """
@@ -463,3 +486,170 @@ class CostFunction(TerminalCost):
     """
 
     pass
+
+
+class QuadrupedRunningCostMixin:
+    def com_tracking_cost(self, q: np.ndarray, v: np.ndarray, k: int) -> float:
+        if self.quadruped_targets.com_ref is None:
+            return 0.0
+
+        com = self.robot_model.center_of_mass_position(q)
+
+        error = com - self.quadruped_targets.com_ref[k]
+
+        return self.quadruped_weights.w_com_tracking * float(error @ error)
+
+    def com_velocity_cost(self, q: np.ndarray, v: np.ndarray, k: int) -> float:
+        if self.quadruped_targets.com_velocity_ref is None:
+            return 0.0
+
+        com_vel = self.robot_model.center_of_mass_velocity(q, v)
+
+        error = com_vel - self.quadruped_targets.com_velocity_ref[k]
+
+        return self.quadruped_weights.w_com_velocity * float(error @ error)
+
+    def base_orientation_cost(self, q: np.ndarray, k: int) -> float:
+        if self.quadruped_targets.base_orientation_ref is None:
+            return 0.0
+
+        q_base_quat = q[3:7]
+
+        error = q_base_quat - self.quadruped_targets.base_orientation_ref[k]
+
+        return self.quadruped_weights.w_base_orientation * float(error @ error)
+
+    def swing_foot_tracking_cost(self, q: np.ndarray, k: int, contact_schedule) -> float:
+        if self.quadruped_targets.swing_foot_ref is None:
+            return 0.0
+
+        cost = 0.0
+
+        for foot_name in self.robot_model.contact_frame_names:
+            if not contact_schedule.is_in_contact(foot_name, k):
+                foot_pos = self.robot_model.foot_position(q, foot_name)
+
+                ref_pos = self.quadruped_targets.swing_foot_ref[foot_name][k]
+
+                error = foot_pos - ref_pos
+
+                cost += self.quadruped_weights.w_swing_foot_tracking * float(error @ error)
+
+        return cost
+
+    def foot_clearance_cost(
+        self,
+        q: np.ndarray,
+        k: int,
+        contact_schedule,
+        ground_height: float = 0.0,
+    ) -> float:
+        cost = 0.0
+
+        clearance = self.quadruped_targets.swing_clearance
+
+        for foot_name in self.robot_model.contact_frame_names:
+            if not contact_schedule.is_in_contact(foot_name, k):
+                height = self.robot_model.foot_height(
+                    q=q,
+                    foot_name=foot_name,
+                    ground_height=ground_height,
+                )
+
+                violation = max(0.0, clearance - height)
+
+                cost += self.quadruped_weights.w_foot_clearance * violation**2
+
+        return float(cost)
+
+    def joint_regularization_cost(self, q: np.ndarray) -> float:
+        if self.quadruped_targets.q_nominal is None:
+            return 0.0
+
+        error = q - self.quadruped_targets.q_nominal
+
+        return self.quadruped_weights.w_joint_regularization * float(error @ error)
+
+    def quadruped_running_cost(
+        self,
+        x: np.ndarray,
+        u: np.ndarray,
+        k: int,
+        contact_schedule,
+    ) -> float:
+        q, v = self.split_state(x)
+
+        cost = 0.0
+
+        cost += self.com_tracking_cost(q, v, k)
+
+        cost += self.com_velocity_cost(q, v, k)
+
+        cost += self.base_orientation_cost(q, k)
+
+        cost += self.swing_foot_tracking_cost(q, k, contact_schedule)
+
+        cost += self.foot_clearance_cost(q, k, contact_schedule)
+
+        cost += self.torque_cost(u)
+
+        cost += self.energy_cost(x, u)
+
+        cost += self.joint_regularization_cost(q)
+
+        return float(cost)
+    
+
+class QuadrupedTerminalCostMixin:
+    def terminal_forward_distance_cost(self, xT: np.ndarray) -> float:
+        if self.quadruped_targets.target_forward_distance is None:
+            return 0.0
+
+        qT, _ = self.split_state(xT)
+
+        com_T = self.robot_model.center_of_mass_position(qT)
+
+        forward_error = com_T[0] - self.quadruped_targets.target_forward_distance
+
+        return self.quadruped_weights.w_terminal_forward_distance * float(forward_error**2)
+
+    def quadruped_terminal_cost(self, xT: np.ndarray) -> float:
+        cost = 0.0
+
+        cost += self.terminal_joint_state_cost(xT)
+
+        cost += self.terminal_forward_distance_cost(xT)
+
+        return float(cost)
+    
+class QuadrupedCostFunction(
+    QuadrupedRunningCostMixin,
+    QuadrupedTerminalCostMixin,
+    CostFunction,
+):
+    def __init__(
+        self,
+        robot_model,
+        weights: Optional[CostWeights] = None,
+        targets: Optional[CostTargets] = None,
+        quadruped_weights: Optional[QuadrupedCostWeights] = None,
+        quadruped_targets: Optional[QuadrupedCostTargets] = None,
+    ) -> None:
+
+        super().__init__(
+            robot_model=robot_model,
+            weights=weights,
+            targets=targets,
+        )
+
+        self.quadruped_weights = (
+            quadruped_weights
+            if quadruped_weights is not None
+            else QuadrupedCostWeights()
+        )
+
+        self.quadruped_targets = (
+            quadruped_targets
+            if quadruped_targets is not None
+            else QuadrupedCostTargets()
+        )

@@ -53,6 +53,13 @@ class InitialGuess:
     U: np.ndarray
 
 
+@dataclass
+class QuadrupedInitialGuess:
+    X: np.ndarray
+    U: np.ndarray
+    Lambda: np.ndarray
+
+
 class TranscriptionStrategyBase:
     """
     Base superclass for transcription strategies.
@@ -497,4 +504,389 @@ class TranscriptionStrategy(MultipleShooting):
     - implement DDPILQR
     """
 
+    pass
+
+
+class QuadrupedContactTranscriptionMixin:
+    def lambda_size(self) -> int:
+        return 3 * self.robot_model.number_of_contacts
+
+    def validate_quadruped_trajectory(
+        self,
+        X: np.ndarray,
+        U: np.ndarray,
+        Lambda: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+
+        X = np.asarray(X, dtype=float)
+
+        U = np.asarray(U, dtype=float)
+
+        Lambda = np.asarray(Lambda, dtype=float)
+
+        if X.ndim != 2 or X.shape != (self.config.N + 1, self.nx):
+            raise ValueError(
+                f"X must have shape ({self.config.N + 1}, {self.nx})."
+            )
+
+        if U.ndim != 2 or U.shape != (self.config.N, self.nu):
+            raise ValueError(
+                f"U must have shape ({self.config.N}, {self.nu})."
+            )
+
+        if Lambda.ndim != 2 or Lambda.shape != (self.config.N, self.lambda_size()):
+            raise ValueError(
+                f"Lambda must have shape ({self.config.N}, {self.lambda_size()})."
+            )
+
+        return X, U, Lambda
+
+    def pack_quadruped_decision_variables(
+        self,
+        X: np.ndarray,
+        U: np.ndarray,
+        Lambda: np.ndarray,
+    ) -> np.ndarray:
+
+        X, U, Lambda = self.validate_quadruped_trajectory(
+            X,
+            U,
+            Lambda,
+        )
+
+        return np.concatenate(
+            [
+                X.reshape(-1),
+                U.reshape(-1),
+                Lambda.reshape(-1),
+            ]
+        )
+
+    def unpack_quadruped_decision_variables(
+        self,
+        z: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+
+        z = np.asarray(z, dtype=float).reshape(-1)
+
+        nx_total = (self.config.N + 1) * self.nx
+
+        nu_total = self.config.N * self.nu
+
+        nlambda_total = self.config.N * self.lambda_size()
+
+        expected_size = nx_total + nu_total + nlambda_total
+
+        if z.shape[0] != expected_size:
+            raise ValueError(
+                f"z must have size {expected_size}, but got {z.shape[0]}."
+            )
+
+        X = z[:nx_total].reshape(
+            self.config.N + 1,
+            self.nx,
+        )
+
+        U = z[
+            nx_total : nx_total + nu_total
+        ].reshape(
+            self.config.N,
+            self.nu,
+        )
+
+        Lambda = z[
+            nx_total + nu_total :
+        ].reshape(
+            self.config.N,
+            self.lambda_size(),
+        )
+
+        return X, U, Lambda
+    
+
+class QuadrupedMultipleShooting(
+    QuadrupedContactTranscriptionMixin,
+    MultipleShooting,
+):
+    def create_initial_guess(
+        self,
+        x_initial: Optional[np.ndarray] = None,
+    ) -> QuadrupedInitialGuess:
+
+        if x_initial is None:
+            x_initial = self.constraint_set.boundary_conditions.x_initial
+
+        x_initial = self.as_vector(
+            x_initial,
+            self.nx,
+            "x_initial",
+        )
+
+        X = np.zeros(
+            (
+                self.config.N + 1,
+                self.nx,
+            )
+        )
+
+        U = np.zeros(
+            (
+                self.config.N,
+                self.nu,
+            )
+        )
+
+        Lambda = np.zeros(
+            (
+                self.config.N,
+                self.lambda_size(),
+            )
+        )
+
+        for k in range(self.config.N + 1):
+            X[k] = x_initial
+
+        for k in range(self.config.N):
+            stance_feet = self.constraint_set.contact_config.contact_schedule.get_stance_feet(k)
+
+            normal_force = 9.81 / max(
+                len(stance_feet),
+                1,
+            )
+
+            for i, foot_name in enumerate(self.robot_model.contact_frame_names):
+                if foot_name in stance_feet:
+                    Lambda[k, 3 * i + 2] = normal_force
+
+        return QuadrupedInitialGuess(
+            X=X,
+            U=U,
+            Lambda=Lambda,
+        )
+
+    def objective(
+        self,
+        z: np.ndarray,
+    ) -> float:
+
+        X, U, Lambda = self.unpack_quadruped_decision_variables(z)
+
+        cost = 0.0
+
+        for k in range(self.config.N):
+            if hasattr(
+                self.cost_function,
+                "quadruped_running_cost",
+            ):
+                cost += self.cost_function.quadruped_running_cost(
+                    x=X[k],
+                    u=U[k],
+                    k=k,
+                    contact_schedule=self.constraint_set.contact_config.contact_schedule,
+                )
+            else:
+                cost += self.cost_function.running_cost(
+                    X[k],
+                    U[k],
+                )
+
+        if hasattr(
+            self.cost_function,
+            "quadruped_terminal_cost",
+        ):
+            cost += self.cost_function.quadruped_terminal_cost(
+                X[-1]
+            )
+        else:
+            cost += self.cost_function.terminal_cost(
+                X[-1]
+            )
+
+        return float(cost)
+
+    def equality_constraints(
+        self,
+        z: np.ndarray,
+    ) -> np.ndarray:
+
+        X, U, Lambda = self.unpack_quadruped_decision_variables(z)
+
+        residuals = []
+
+        residuals.append(
+            self.constraint_set.boundary_constraints(
+                X[0],
+                X[-1],
+            )
+        )
+
+        for k in range(self.config.N):
+            x_k = X[k]
+
+            x_next = X[k + 1]
+
+            u_k = U[k]
+
+            q_k, v_k = self.constraint_set.split_state(x_k)
+
+            q_next, v_next = self.constraint_set.split_state(x_next)
+
+            qdd_k = (
+                v_next - v_k
+            ) / self.config.dt
+
+            node_constraints = self.constraint_set.contact_constraints_at_node(
+                x=x_k,
+                qdd=qdd_k,
+                u=u_k,
+                lambda_flat=Lambda[k],
+                k=k,
+            )
+
+            residuals.extend(
+                np.asarray(
+                    node_constraints["eq"],
+                    dtype=float,
+                ).reshape(-1)
+            )
+
+        return np.concatenate(
+            [
+                np.asarray(r, dtype=float).reshape(-1)
+                for r in residuals
+            ]
+        )
+
+    def inequality_constraints(
+        self,
+        z: np.ndarray,
+    ) -> np.ndarray:
+
+        X, U, Lambda = self.unpack_quadruped_decision_variables(z)
+
+        residuals = []
+
+        residuals.append(
+            self.constraint_set.path_constraints(
+                X,
+                U,
+            )
+        )
+
+        for k in range(self.config.N):
+            x_k = X[k]
+
+            x_next = X[k + 1]
+
+            u_k = U[k]
+
+            q_k, v_k = self.constraint_set.split_state(x_k)
+
+            q_next, v_next = self.constraint_set.split_state(x_next)
+
+            qdd_k = (
+                v_next - v_k
+            ) / self.config.dt
+
+            node_constraints = self.constraint_set.contact_constraints_at_node(
+                x=x_k,
+                qdd=qdd_k,
+                u=u_k,
+                lambda_flat=Lambda[k],
+                k=k,
+            )
+
+            residuals.extend(
+                np.asarray(
+                    node_constraints["ineq"],
+                    dtype=float,
+                ).reshape(-1)
+            )
+
+        return np.concatenate(
+            [
+                np.asarray(r, dtype=float).reshape(-1)
+                for r in residuals
+            ]
+        )
+
+    def scipy_constraints(
+        self,
+    ) -> list[dict]:
+
+        return [
+            {
+                "type": "eq",
+                "fun": self.equality_constraints,
+            },
+            {
+                "type": "ineq",
+                "fun": self.inequality_constraints,
+            },
+        ]
+
+    def scipy_bounds(
+        self,
+    ) -> list[tuple[float, float]]:
+
+        x_lower, x_upper = self.constraint_set.state_bounds()
+
+        u_lower, u_upper = self.constraint_set.control_bounds()
+
+        lambda_lower, lambda_upper = self.constraint_set.contact_force_bounds()
+
+        lower = []
+
+        upper = []
+
+        for _ in range(self.config.N + 1):
+            lower.append(x_lower)
+            upper.append(x_upper)
+
+        for _ in range(self.config.N):
+            lower.append(u_lower)
+            upper.append(u_upper)
+
+        for _ in range(self.config.N):
+            lower.append(lambda_lower)
+            upper.append(lambda_upper)
+
+        lower = np.concatenate(lower)
+
+        upper = np.concatenate(upper)
+
+        return [
+            (
+                float(l),
+                float(u),
+            )
+            for l, u in zip(
+                lower,
+                upper,
+            )
+        ]
+
+    def transcribe(
+        self,
+        initial_guess: Optional[QuadrupedInitialGuess] = None,
+    ) -> dict:
+
+        if initial_guess is None:
+            initial_guess = self.create_initial_guess()
+
+        z0 = self.pack_quadruped_decision_variables(
+            initial_guess.X,
+            initial_guess.U,
+            initial_guess.Lambda,
+        )
+
+        return {
+            "z0": z0,
+            "objective": self.objective,
+            "constraints": self.scipy_constraints(),
+            "bounds": self.scipy_bounds(),
+        }
+    
+
+class QuadrupedTranscriptionStrategy(QuadrupedMultipleShooting):
     pass

@@ -13,6 +13,7 @@ SolverResult
  ├── stores z_opt
  ├── stores X_opt
  ├── stores U_opt
+ ├── stores Lambda_opt
  └── stores raw_result
 
 SolverBase
@@ -20,16 +21,19 @@ SolverBase
  ├── stores options
  ├── validate_nlp()
  ├── validate_solution()
+ ├── unpack_solution()
  └── solve()
 
 ScipySLSQP
- ├── solve()
+ └── solve()
+      ├── solves ordinary X,U NLP
+      └── also supports quadruped X,U,Lambda NLP
 
 ScipyTrustConstr
- ├── solve()
+ └── solve()
 
 IPOPT
- └── placeholder only
+ └── placeholder pointing to casadi_walk_ocp.py
 
 CrocoddylDDP
  └── placeholder only

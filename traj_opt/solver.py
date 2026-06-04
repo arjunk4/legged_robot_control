@@ -34,31 +34,6 @@ class SolverOptions:
 
 @dataclass
 class SolverResult:
-    """
-    Stores the result of the optimization.
-
-    success:
-        Whether the optimizer reports convergence.
-
-    message:
-        Solver message.
-
-    cost:
-        Final objective value.
-
-    z_opt:
-        Optimized flat decision vector.
-
-    X_opt:
-        Optimized state trajectory.
-
-    U_opt:
-        Optimized control trajectory.
-
-    raw_result:
-        Original solver-specific result object.
-    """
-
     success: bool
     message: str
     cost: float
@@ -66,6 +41,7 @@ class SolverResult:
     X_opt: np.ndarray
     U_opt: np.ndarray
     raw_result: Any
+    Lambda_opt: Optional[np.ndarray] = None
 
 
 class SolverBase:
@@ -183,71 +159,62 @@ class SolverBase:
         raise NotImplementedError(
             "SolverBase.solve() is abstract. Use a concrete solver subclass."
         )
+    
+    def unpack_solution(self, z_opt: np.ndarray):
+        if hasattr(
+            self.transcription,
+            "unpack_quadruped_decision_variables",
+        ):
+            X_opt, U_opt, Lambda_opt = self.transcription.unpack_quadruped_decision_variables(
+                z_opt
+            )
+
+            return X_opt, U_opt, Lambda_opt
+
+        X_opt, U_opt = self.transcription.unpack_decision_variables(
+            z_opt
+        )
+
+        return X_opt, U_opt, None
 
 
 class ScipySLSQP(SolverBase):
-    """
-    SciPy SLSQP solver.
-
-    SLSQP can handle:
-    - nonlinear objective
-    - equality constraints
-    - inequality constraints
-    - variable bounds
-
-    This makes it suitable for your current multiple-shooting NLP.
-    """
-
     def solve(self) -> SolverResult:
-        """
-        Solve the multiple-shooting NLP using scipy.optimize.minimize.
-        """
-
-        try:
-            from scipy.optimize import minimize
-        except ImportError as exc:
-            raise ImportError(
-                "SciPy is required for ScipySLSQP. Install it using pip or apt."
-            ) from exc
-
         nlp = self.transcription.transcribe()
+
         self.validate_nlp(nlp)
 
-        z0 = np.asarray(nlp["z0"], dtype=float).reshape(-1)
+        result = minimize(
+            fun=nlp["objective"],
+            x0=nlp["z0"],
+            method="SLSQP",
+            bounds=nlp["bounds"],
+            constraints=nlp["constraints"],
+            options={
+                "maxiter": self.options.max_iter,
+                "ftol": self.options.tolerance,
+                "disp": self.options.display,
+            },
+        )
 
-        try:
-            raw_result = minimize(
-                fun=nlp["objective"],
-                x0=z0,
-                method="SLSQP",
-                bounds=nlp["bounds"],
-                constraints=nlp["constraints"],
-                options={
-                    "maxiter": self.options.max_iter,
-                    "ftol": self.options.tolerance,
-                    "disp": self.options.display,
-                },
-            )
-        except Exception as exc:
-            raise RuntimeError("SciPy SLSQP optimization failed.") from exc
+        z_opt = np.asarray(
+            result.x,
+            dtype=float,
+        )
 
-        z_opt = np.asarray(raw_result.x, dtype=float).reshape(-1)
-
-        try:
-            X_opt, U_opt = nlp["unpack"](z_opt)
-        except Exception as exc:
-            raise RuntimeError("Failed to unpack optimized decision vector.") from exc
-
-        self.validate_solution(z_opt, X_opt, U_opt)
+        X_opt, U_opt, Lambda_opt = self.unpack_solution(
+            z_opt
+        )
 
         return SolverResult(
-            success=bool(raw_result.success),
-            message=str(raw_result.message),
-            cost=float(raw_result.fun),
+            success=bool(result.success),
+            message=str(result.message),
+            cost=float(result.fun),
             z_opt=z_opt,
             X_opt=X_opt,
             U_opt=U_opt,
-            raw_result=raw_result,
+            Lambda_opt=Lambda_opt,
+            raw_result=result,
         )
 
 
@@ -371,3 +338,11 @@ class Solver(ScipySLSQP):
     """
 
     pass
+
+class IPOPT(SolverBase):
+    def solve(self) -> SolverResult:
+        raise NotImplementedError(
+            "IPOPT is currently implemented through CasADi in "
+            "traj_opt/casadi_walk_ocp.py. "
+            "Use WalkingOCP.solve() for IPOPT-based centroidal walking."
+        )

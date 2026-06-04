@@ -1,0 +1,45 @@
+casadi_walk_ocp.py
+
+CasadiOCPResult
+ ├── stores success
+ ├── stores message
+ ├── stores cost
+ ├── stores X
+ ├── stores U
+ ├── stores Lambda
+ └── stores solver_stats
+
+CasadiModelBase
+ ├── stores nx
+ ├── stores nu
+ ├── stores nlambda
+ ├── stores mass
+ ├── stores gravity
+ ├── stores com_height
+ ├── stores friction_coefficient
+ ├── split_contact_forces(lambda_k)
+ ├── total_contact_force(lambda_k)
+ └── dynamics(x, u, lambda_k)
+
+QuadrupedCasadiModel
+ ├── inherits CasadiModelBase
+ ├── stores foot_names
+ ├── stores number_of_feet
+ ├── contact_force_for_foot(lambda_k, foot_index)
+ └── vertical_force_sum(lambda_k)
+
+WalkingOCP
+ ├── stores model
+ ├── stores contact_schedule
+ ├── stores references
+ ├── stores Opti object
+ ├── creates X
+ ├── creates U
+ ├── creates Lambda
+ ├── add_dynamics_constraints()
+ ├── add_contact_constraints()
+ ├── add_reference_tracking_cost()
+ ├── add_regularization_cost()
+ ├── set_initial_guess()
+ ├── solve()
+ └── extract_solution()

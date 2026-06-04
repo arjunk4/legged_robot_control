@@ -18,6 +18,26 @@ CostTargets
  ├── stores target_position
  └── stores target_orientation
 
+QuadrupedCostWeights
+ ├── stores w_com_tracking
+ ├── stores w_com_velocity
+ ├── stores w_base_orientation
+ ├── stores w_swing_foot_tracking
+ ├── stores w_foot_clearance
+ ├── stores w_torque
+ ├── stores w_energy
+ ├── stores w_joint_regularization
+ └── stores w_terminal_forward_distance
+
+QuadrupedCostTargets
+ ├── stores com_ref
+ ├── stores com_velocity_ref
+ ├── stores base_orientation_ref
+ ├── stores swing_foot_ref
+ ├── stores q_nominal
+ ├── stores target_forward_distance
+ └── stores swing_clearance
+
 CostFunctionBase
  ├── stores robot_model
  ├── stores nq, nv, nx, nu
@@ -34,41 +54,40 @@ CostFunctionBase
 
 RunningCost
  ├── state_tracking_cost(x)
- │    ├── penalizes q - q_ref
- │    └── penalizes v - v_ref
- │
  ├── torque_cost(u)
- │    └── penalizes large motor torques
- │
  ├── energy_cost(x, u)
- │    └── penalizes torque × velocity effort
- │
  └── running_cost(x, u)
-      ├── state_tracking_cost(x)
-      ├── torque_cost(u)
-      └── energy_cost(x, u)
 
 TerminalCost
  ├── terminal_joint_state_cost(xT)
- │    ├── penalizes qT - q_terminal_ref
- │    └── penalizes vT - v_terminal_ref
- │
  ├── terminal_position_cost(xT)
- │    └── penalizes final end-effector position error
- │
  ├── terminal_orientation_cost(xT)
- │    └── penalizes final end-effector orientation error
- │
  └── terminal_cost(xT)
-      ├── terminal_joint_state_cost(xT)
-      ├── terminal_position_cost(xT)
-      └── terminal_orientation_cost(xT)
 
 CostFunction
- └── combines all above using inheritance
+ └── combines CostFunctionBase, RunningCost, and TerminalCost
+
+QuadrupedRunningCostMixin
+ ├── com_tracking_cost(q, v, k)
+ ├── com_velocity_cost(q, v, k)
+ ├── base_orientation_cost(q, k)
+ ├── swing_foot_tracking_cost(q, k, contact_schedule)
+ ├── foot_clearance_cost(q, k, contact_schedule, ground_height)
+ ├── joint_regularization_cost(q)
+ └── quadruped_running_cost(x, u, k, contact_schedule)
+
+QuadrupedTerminalCostMixin
+ ├── terminal_forward_distance_cost(xT)
+ └── quadruped_terminal_cost(xT)
+
+QuadrupedCostFunction
+ └── combines quadruped running costs, quadruped terminal costs, and existing CostFunction
+
 
 SUMMARY:
-CostFunctionBase stores shared data and helper methods.
-RunningCost defines costs applied at every time step.
-TerminalCost defines costs applied only at the final state.
-CostFunction is the final class you import and use in the OCP script.
+Existing CostFunction remains usable for UR5-style end-effector tasks.
+QuadrupedCostWeights stores quadruped-specific cost weights.
+QuadrupedCostTargets stores COM, base, swing-foot, nominal-joint, and terminal-distance references.
+QuadrupedRunningCostMixin adds COM tracking, base orientation tracking, swing-foot tracking, clearance, torque, energy, and joint-regularization costs.
+QuadrupedTerminalCostMixin adds terminal forward-distance cost.
+QuadrupedCostFunction is the final class for quadruped full-body/numeric cost evaluation.

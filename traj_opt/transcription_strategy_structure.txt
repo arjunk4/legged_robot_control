@@ -10,16 +10,20 @@ InitialGuess
  ├── stores X
  └── stores U
 
+QuadrupedInitialGuess
+ ├── stores X
+ ├── stores U
+ └── stores Lambda
+
 TranscriptionStrategyBase
  ├── stores robot_model
  ├── stores cost_function
  ├── stores constraint_set
  ├── stores config
  ├── stores nq, nv, nx, nu
- ├── as_vector()
- ├── as_matrix()
  ├── validate_config()
  ├── validate_trajectory()
+ ├── number_of_decision_variables()
  ├── pack_decision_variables()
  └── unpack_decision_variables()
 
@@ -39,4 +43,30 @@ DDPILQR
  └── placeholder only
 
 TranscriptionStrategy
- └── currently inherits MultipleShooting
+ └── inherits MultipleShooting
+
+QuadrupedContactTranscriptionMixin
+ ├── lambda_size()
+ ├── validate_quadruped_trajectory(X, U, Lambda)
+ ├── pack_quadruped_decision_variables(X, U, Lambda)
+ └── unpack_quadruped_decision_variables(z)
+
+QuadrupedMultipleShooting
+ ├── create_initial_guess()
+ ├── objective(z)
+ ├── equality_constraints(z)
+ ├── inequality_constraints(z)
+ ├── scipy_constraints()
+ ├── scipy_bounds()
+ └── transcribe()
+
+QuadrupedTranscriptionStrategy
+ └── inherits QuadrupedMultipleShooting
+
+
+SUMMARY:
+Existing MultipleShooting still supports UR5-style decision variables X and U.
+QuadrupedInitialGuess adds Lambda/contact-force trajectory to the initial guess.
+QuadrupedContactTranscriptionMixin adds packing/unpacking for X, U, Lambda.
+QuadrupedMultipleShooting extends multiple shooting to include contact forces as decision variables.
+QuadrupedTranscriptionStrategy is the final quadruped transcription class for contact-aware OCPs.

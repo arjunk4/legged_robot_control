@@ -51,6 +51,23 @@ class ConstraintTolerance:
     path_tolerance: float = 1e-6
     task_tolerance: float = 1e-6
 
+@dataclass
+class ContactConstraintConfig:
+    contact_schedule: object
+    friction_coefficient: float = 0.6
+    ground_height: float = 0.0
+    swing_clearance: float = 0.03
+
+
+@dataclass
+class QuadrupedConstraintTolerance:
+    stance_height_tolerance: float = 1e-4
+    stance_velocity_tolerance: float = 1e-4
+    swing_clearance_tolerance: float = 1e-4
+    force_tolerance: float = 1e-6
+    inverse_dynamics_tolerance: float = 1e-4
+
+
 
 class ConstraintSetBase:
     """
@@ -752,3 +769,274 @@ class ConstraintSet(VariableBounds):
     """
 
     pass
+
+
+class QuadrupedContactConstraintsMixin:
+    def unpack_lambda(
+        self,
+        lambda_flat,
+    ) -> dict[str, np.ndarray]:
+
+        return self.robot_model.unpack_contact_forces(
+            lambda_flat
+        )
+
+    def stance_foot_height_residual(
+        self,
+        q,
+        foot_name: str,
+    ) -> float:
+
+        return self.robot_model.foot_height(
+            q=q,
+            foot_name=foot_name,
+            ground_height=self.contact_config.ground_height,
+        )
+
+    def stance_foot_velocity_residual(
+        self,
+        q,
+        v,
+        foot_name: str,
+    ) -> np.ndarray:
+
+        return self.robot_model.foot_linear_velocity(
+            q=q,
+            v=v,
+            foot_name=foot_name,
+        )
+
+    def swing_foot_clearance_residual(
+        self,
+        q,
+        foot_name: str,
+    ) -> float:
+
+        height = self.robot_model.foot_height(
+            q=q,
+            foot_name=foot_name,
+            ground_height=self.contact_config.ground_height,
+        )
+
+        return height - self.contact_config.swing_clearance
+
+    def swing_foot_force_residual(
+        self,
+        lambda_dict: dict[str, np.ndarray],
+        foot_name: str,
+    ) -> np.ndarray:
+
+        return lambda_dict.get(
+            foot_name,
+            np.zeros(3),
+        )
+
+    def normal_force_residual(
+        self,
+        lambda_dict: dict[str, np.ndarray],
+        foot_name: str,
+    ) -> float:
+
+        force = lambda_dict[foot_name]
+
+        return float(force[2])
+
+    def linear_friction_cone_residuals(
+        self,
+        lambda_dict: dict[str, np.ndarray],
+        foot_name: str,
+    ) -> np.ndarray:
+
+        force = lambda_dict[foot_name]
+
+        fx = force[0]
+
+        fy = force[1]
+
+        fz = force[2]
+
+        mu = self.contact_config.friction_coefficient
+
+        return np.array(
+            [
+                mu * fz - fx,
+                mu * fz + fx,
+                mu * fz - fy,
+                mu * fz + fy,
+                fz,
+            ],
+            dtype=float,
+        )
+
+    def inverse_dynamics_contact_residual(
+        self,
+        x,
+        qdd,
+        u,
+        lambda_flat,
+    ) -> np.ndarray:
+
+        q, v = self.split_state(x)
+
+        lambda_dict = self.unpack_lambda(
+            lambda_flat
+        )
+
+        return self.robot_model.inverse_dynamics_contact_residual(
+            q=q,
+            v=v,
+            qdd=qdd,
+            u=u,
+            contact_forces=lambda_dict,
+        )
+
+    def contact_constraints_at_node(
+        self,
+        x,
+        qdd,
+        u,
+        lambda_flat,
+        k: int,
+    ) -> dict[str, list]:
+
+        q, v = self.split_state(x)
+
+        lambda_dict = self.unpack_lambda(
+            lambda_flat
+        )
+
+        equality_constraints = []
+
+        inequality_constraints = []
+
+        for foot_name in self.robot_model.contact_frame_names:
+
+            in_contact = self.contact_config.contact_schedule.is_in_contact(
+                foot_name,
+                k,
+            )
+
+            if in_contact:
+                equality_constraints.append(
+                    self.stance_foot_height_residual(
+                        q,
+                        foot_name,
+                    )
+                )
+
+                equality_constraints.extend(
+                    self.stance_foot_velocity_residual(
+                        q,
+                        v,
+                        foot_name,
+                    )
+                )
+
+                inequality_constraints.extend(
+                    self.linear_friction_cone_residuals(
+                        lambda_dict,
+                        foot_name,
+                    )
+                )
+
+            else:
+                equality_constraints.extend(
+                    self.swing_foot_force_residual(
+                        lambda_dict,
+                        foot_name,
+                    )
+                )
+
+                inequality_constraints.append(
+                    self.swing_foot_clearance_residual(
+                        q,
+                        foot_name,
+                    )
+                )
+
+        equality_constraints.extend(
+            self.inverse_dynamics_contact_residual(
+                x=x,
+                qdd=qdd,
+                u=u,
+                lambda_flat=lambda_flat,
+            )
+        )
+
+        return {
+            "eq": equality_constraints,
+            "ineq": inequality_constraints,
+        }
+    
+
+class QuadrupedVariableBoundsMixin:
+    def contact_force_bounds(
+        self,
+    ) -> tuple[np.ndarray, np.ndarray]:
+
+        n_lambda = 3 * self.robot_model.number_of_contacts
+
+        lower = -np.inf * np.ones(n_lambda)
+
+        upper = np.inf * np.ones(n_lambda)
+
+        return lower, upper
+
+    def quadruped_node_variable_bounds(
+        self,
+    ) -> tuple[np.ndarray, np.ndarray]:
+
+        x_min, x_max = self.state_bounds()
+
+        u_min, u_max = self.control_bounds()
+
+        lambda_min, lambda_max = self.contact_force_bounds()
+
+        lower = np.concatenate(
+            [
+                x_min,
+                u_min,
+                lambda_min,
+            ]
+        )
+
+        upper = np.concatenate(
+            [
+                x_max,
+                u_max,
+                lambda_max,
+            ]
+        )
+
+        return lower, upper
+    
+
+class QuadrupedConstraintSet(
+    QuadrupedContactConstraintsMixin,
+    QuadrupedVariableBoundsMixin,
+    ConstraintSet,
+):
+    def __init__(
+        self,
+        robot_model,
+        cost_function,
+        boundary_conditions,
+        contact_config: ContactConstraintConfig,
+        tolerances: Optional[ConstraintTolerance] = None,
+        quadruped_tolerances: Optional[QuadrupedConstraintTolerance] = None,
+    ) -> None:
+
+        super().__init__(
+            robot_model=robot_model,
+            cost_function=cost_function,
+            boundary_conditions=boundary_conditions,
+            tolerances=tolerances,
+        )
+
+        self.contact_config = contact_config
+
+        self.quadruped_tolerances = (
+            quadruped_tolerances
+            if quadruped_tolerances is not None
+            else QuadrupedConstraintTolerance()
+        )

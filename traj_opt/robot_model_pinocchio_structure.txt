@@ -18,6 +18,11 @@ MujocoValidationResult
  ├── stores fell_below_height
  └── stores final_time
 
+ContactPoint
+ ├── stores name
+ ├── stores frame_name
+ └── stores frame_id
+
 RobotModelBase
  ├── stores model_path
  ├── stores urdf_path
@@ -29,6 +34,7 @@ RobotModelBase
  ├── stores visual_model
  ├── stores collision_model
  ├── stores nq, nv, nx, nu
+ ├── stores base_velocity_dofs
  ├── stores ignore_gravity
  ├── stores end_effector_name
  ├── stores end_effector_joint_id
@@ -40,18 +46,14 @@ RobotModelBase
  ├── stores mujoco_viewer
  ├── stores mujoco_initialized
  ├── stores mujoco_source_path
- ├── _detect_model_format(model_path)
- │    └── detects .urdf or .xml/.mjcf model file type
- │
- ├── _build_robot_wrapper_from_model_file(model_path, model_format, mesh_dirs)
- │    └── loads URDF using BuildFromURDF or MJCF using BuildFromMJCF
- │
- ├── _detect_model_file_type(model_path)
- │    └── detects URDF/MJCF from extension and XML contents
- │
- ├── _build_pinocchio_robot(model_path, model_file_type, mesh_dirs)
- │    └── alternative helper for loading URDF/MJCF into Pinocchio
- │
+ ├── stores contact_points
+ ├── stores contact_frame_names
+ ├── stores contact_frame_ids
+ ├── stores number_of_contacts
+ ├── _detect_model_format()
+ ├── _build_robot_wrapper_from_model_file()
+ ├── _detect_model_file_type()
+ ├── _build_pinocchio_robot()
  ├── as_vector()
  ├── split_state()
  ├── make_state()
@@ -83,8 +85,44 @@ RobotKinematics
  ├── frame_jacobian(q)
  │    └── computes end-effector Jacobian
  │
- └── ik_position_cost(q, target_position)
-      └── returns simple IK position-error cost
+ ├── ik_position_cost(q, target_position)
+ │    └── returns simple IK position-error cost
+ │
+ ├── register_contact_frames(contact_frame_names)
+ │    └── registers quadruped foot/contact frames
+ │
+ ├── frame_pose(q, frame_name)
+ │    └── computes world SE3 pose of any frame
+ │
+ ├── frame_position(q, frame_name)
+ │    └── computes world position of any frame
+ │
+ ├── frame_velocity(q, v, frame_name)
+ │    └── computes world-aligned 6D spatial velocity of any frame
+ │
+ ├── frame_jacobian_by_name(q, frame_name)
+ │    └── computes 6 × nv Jacobian of any named frame
+ │
+ ├── foot_position(q, foot_name)
+ │    └── computes registered foot position
+ │
+ ├── foot_linear_velocity(q, v, foot_name)
+ │    └── computes registered foot linear velocity
+ │
+ ├── foot_linear_jacobian(q, foot_name)
+ │    └── computes 3 × nv registered foot linear Jacobian
+ │
+ ├── all_foot_positions(q)
+ │    └── computes positions of all registered feet
+ │
+ ├── center_of_mass_position(q)
+ │    └── computes robot COM position
+ │
+ ├── center_of_mass_velocity(q, v)
+ │    └── computes robot COM velocity
+ │
+ └── check_foot_contact_kinematics(q_traj, v_traj, contact_schedule)
+      └── checks stance height, stance velocity, and swing clearance
 
 RobotDynamics
  ├── dynamics(x, u)
@@ -102,8 +140,38 @@ RobotDynamics
  ├── gravity_torque(q)
  │    └── computes g(q)
  │
- └── inverse_dynamics(q, v, qdd)
-      └── computes torque using RNEA
+ ├── inverse_dynamics(q, v, qdd)
+ │    └── computes torque using RNEA
+ │
+ ├── set_actuation_model(base_velocity_dofs)
+ │    └── updates nu using unactuated base DOFs
+ │
+ ├── set_floating_base_actuation()
+ │    └── sets floating-base quadruped actuation
+ │
+ ├── actuation_selection_matrix()
+ │    └── maps actuated torques into generalized forces
+ │
+ ├── contact_generalized_force(q, contact_forces)
+ │    └── computes Jc(q)^T λ
+ │
+ ├── compute_inverse_dynamics_torques_from_contacts(q, v, qdd, contact_forces)
+ │    └── computes actuated joint torques from motion and contact forces
+ │
+ ├── inverse_dynamics_contact_residual(q, v, qdd, u, contact_forces)
+ │    └── checks M(q)qdd + h(q,v) - S u - Jc(q)^T λ
+ │
+ ├── finite_difference_acceleration(v_traj, dt)
+ │    └── estimates qdd from velocity trajectory
+ │
+ ├── compute_torque_trajectory_from_contacts(q_traj, v_traj, contact_force_traj, dt)
+ │    └── computes torque trajectory from motion and contact forces
+ │
+ ├── validate_inverse_dynamics_trajectory(q_traj, v_traj, u_traj, contact_force_traj, dt)
+ │    └── computes inverse-dynamics residual statistics
+ │
+ └── check_contact_force_constraints(contact_force_traj, contact_schedule, friction_coefficient)
+      └── checks friction cone, normal force, and swing-foot force constraints
 
 RobotLimitsMixin
  ├── get_limits()
@@ -161,13 +229,22 @@ RobotVisualization
  │    └── displays one configuration in MuJoCo
  │
  ├── mujoco_play_trajectory(q_traj, v_traj, dt, realtime)
- │    └── plays an optimized trajectory in MuJoCo
+ │    └── plays optimized trajectory in MuJoCo
  │
  ├── mujoco_rollout(q0, v0, u_traj, n_substeps)
- │    └── simulates future states under a control sequence
+ │    └── simulates future states under control sequence
  │
- └── mujoco_validate_trajectory(q_ref, v_ref, u_traj)
-      └── validates playback or rollout against a reference trajectory
+ ├── mujoco_validate_trajectory(q_ref, v_ref, u_traj)
+ │    └── validates playback or rollout against reference trajectory
+ │
+ ├── unpack_contact_forces(lambda_flat)
+ │    └── converts flat λ vector into foot-force dictionary
+ │
+ ├── pack_contact_forces(contact_forces)
+ │    └── converts foot-force dictionary into flat λ vector
+ │
+ └── foot_height(q, foot_name, ground_height)
+      └── computes registered foot height above flat ground
 
 RobotModelPinocchio
  └── combines all above using inheritance
@@ -175,10 +252,11 @@ RobotModelPinocchio
 
 SUMMARY:
 RobotLimits stores position, velocity, and torque/control bounds.
-MujocoValidationResult stores outputs from MuJoCo playback, rollout, and validation.
-RobotModelBase loads either URDF or MJCF, builds the Pinocchio robot model, and stores shared robot data.
-RobotKinematics handles FK, end-effector pose, Jacobians, and simple IK cost.
-RobotDynamics handles torque/acceleration-based robot dynamics.
-RobotLimitsMixin handles joint, velocity, and torque/control bounds.
-RobotVisualization handles Gepetto display, MuJoCo loading, MuJoCo playback, MuJoCo rollout, and MuJoCo validation.
+MujocoValidationResult stores MuJoCo playback, rollout, and validation outputs.
+ContactPoint stores each registered quadruped foot/contact frame.
+RobotModelBase loads URDF/MJCF models, stores Pinocchio data, dimensions, actuation size, MuJoCo handles, and contact-frame metadata.
+RobotKinematics handles FK, end-effector utilities, foot-frame kinematics, COM utilities, and foot-contact kinematic validation.
+RobotDynamics handles rigid-body dynamics, floating-base actuation, contact-force mapping, inverse-dynamics post-processing, and numeric dynamics/contact-force validation.
+RobotLimitsMixin handles joint, velocity, and torque/control limits.
+RobotVisualization handles Gepetto display, MuJoCo loading, MuJoCo playback, MuJoCo rollout, MuJoCo validation, and contact-force packing utilities.
 RobotModelPinocchio is the final class you import and use.
