@@ -1,0 +1,123 @@
+lipm_reference.py
+
+COMReference
+ ├── stores position
+ ├── stores velocity
+ └── stores acceleration
+
+FootstepReference
+ └── stores foot_positions
+
+SwingFootReference
+ └── stores foot_positions
+
+LIPMReferenceGenerator
+ ├── stores contact_schedule
+ ├── stores foot_names
+ ├── stores dt
+ ├── stores horizon_nodes
+ │
+ ├── generate_com_reference()
+ │    ├── generates COM position trajectory
+ │    ├── generates COM velocity trajectory
+ │    └── generates COM acceleration trajectory
+ │
+ ├── generate_footstep_reference()
+ │    ├── generates stance foot locations
+ │    ├── advances feet at phase transitions
+ │    └── creates desired foothold sequence
+ │
+ └── generate_swing_foot_reference()
+      ├── detects swing phases
+      ├── generates swing-foot trajectory
+      └── applies parabolic swing clearance
+
+
+FLOW OF USE
+
+ContactSchedule
+      ↓
+LIPMReferenceGenerator
+      ↓
+generate_com_reference()
+      ↓
+COMReference
+
+ContactSchedule
+      ↓
+LIPMReferenceGenerator
+      ↓
+generate_footstep_reference()
+      ↓
+FootstepReference
+
+ContactSchedule
+      ↓
+FootstepReference
+      ↓
+generate_swing_foot_reference()
+      ↓
+SwingFootReference
+
+COMReference
++
+SwingFootReference
+      ↓
+WalkingOCP
+      ↓
+Inverse Dynamics
+      ↓
+MuJoCo Validation
+
+
+SUMMARY
+
+COMReference stores the desired Center of Mass (COM) motion.
+
+It tells:
+ ├── where the robot's COM should be,
+ ├── how fast it should move,
+ └── how the COM should evolve over the horizon.
+
+FootstepReference stores the desired foothold sequence.
+
+It tells:
+ ├── where each foot should land,
+ ├── when footholds should advance,
+ └── the desired stance locations throughout the gait.
+
+SwingFootReference stores the desired swing-foot motion.
+
+It tells:
+ ├── where swing feet should move,
+ ├── how much ground clearance to maintain,
+ └── the desired swing trajectory between footholds.
+
+LIPMReferenceGenerator is the single source of truth for walking references.
+
+It tells:
+ ├── how the COM should move,
+ ├── where feet should be placed,
+ ├── how swing feet should move through the air,
+ └── what motion the walking OCP should track.
+
+All later modules (cost functions, constraints, CasADi OCP, inverse-dynamics reconstruction, and MuJoCo validation) query these references rather than generating their own desired motions.
+
+OVERALL PURPOSE
+
+ContactSchedule determines when feet are in stance and swing.
+
+LIPMReferenceGenerator uses this schedule to generate:
+ ├── COMReference,
+ ├── FootstepReference,
+ └── SwingFootReference.
+
+These references provide physically reasonable walking targets that guide the optimizer toward a feasible trot gait.
+
+Without these references, the OCP would need to simultaneously discover:
+ ├── the gait pattern,
+ ├── the footstep sequence,
+ ├── the swing-foot motion,
+ └── the COM motion,
+
+which makes the optimization problem significantly harder and less reliable.

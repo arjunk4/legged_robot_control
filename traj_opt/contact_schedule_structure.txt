@@ -1,0 +1,87 @@
+contact_schedule.py
+
+ContactSchedule
+ ├── stores foot_names
+ ├── stores nodes_per_phase
+ │
+ ├── phase_id(k)
+ │    └── returns trot phase index
+ │
+ ├── get_stance_feet(k)
+ │    └── returns stance feet at node k
+ │
+ ├── get_swing_feet(k)
+ │    └── returns swing feet at node k
+ │
+ ├── is_in_contact(foot_name, k)
+ │    └── checks whether a foot is in stance
+ │
+ ├── number_of_stance_feet(k)
+ │    └── returns count of stance feet
+ │
+ ├── number_of_swing_feet(k)
+ │    └── returns count of swing feet
+ │
+ └── print_schedule(start_node, end_node)
+      └── prints contact schedule over a node range
+
+
+GAIT IMPLEMENTED
+
+Phase 0
+ ├── Stance
+ │    ├── FR_calf
+ │    └── RL_calf
+ │
+ └── Swing
+      ├── FL_calf
+      └── RR_calf
+
+Phase 1
+ ├── Stance
+ │    ├── FL_calf
+ │    └── RR_calf
+ │
+ └── Swing
+      ├── FR_calf
+      └── RL_calf
+
+
+FLOW OF USE
+
+QuadrupedConfig
+      ↓
+RobotModelPinocchio.register_contact_frames()
+      ↓
+ContactSchedule
+      ↓
+phase_id(k)
+      ↓
+get_stance_feet(k)
+get_swing_feet(k)
+      ↓
+LIPMReferenceGenerator
+      ↓
+CostFunction
+      ↓
+ConstraintSet
+      ↓
+TranscriptionStrategy
+      ↓
+WalkingOCP
+      ↓
+MuJoCo Validation
+
+
+SUMMARY
+
+ContactSchedule is the single source of truth for foot-contact timing.
+
+It tells:
+ ├── which feet are supporting the robot,
+ ├── which feet are swinging,
+ ├── when phase transitions occur,
+ └── how contact constraints should be applied at each OCP node.
+
+All later modules (reference generation, costs, constraints, OCP, and MuJoCo validation) query this class 
+rather than hard-coding gait timing.

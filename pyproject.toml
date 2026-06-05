@@ -3,11 +3,11 @@ requires = ["setuptools"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "ocp-formulation-solution"
+name = "legged-robot-control"
 version = "0.1.0"
 description = "Trajectory optimization tools for robot arms and legged robots"
 requires-python = ">=3.10"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["traj_opt*", "robots*", "scripts*"]
+include = ["traj_opt*", "robots*"]
