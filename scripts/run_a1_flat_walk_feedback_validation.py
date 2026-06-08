@@ -322,140 +322,231 @@ def make_full_body_reference(
 
 
 def compute_feedback_torque(
-    robot: RobotModelPinocchio,
-    q_mj: np.ndarray,
-    v_mj: np.ndarray,
-    q_ref_mj: np.ndarray,
-    q_ref_pin: np.ndarray,
-    v_ref: np.ndarray,
-    schedule: ContactSchedule,
-    k: int,
-) -> np.ndarray:
+    robot: RobotModelPinocchio,      # Pinocchio robot model used for kinematics and Jacobians.
+    q_mj: np.ndarray,                # Current MuJoCo configuration (qpos).
+    v_mj: np.ndarray,                # Current MuJoCo generalized velocity (qvel).
+    q_ref_mj: np.ndarray,            # Desired MuJoCo configuration at current reference timestep.
+    q_ref_pin: np.ndarray,           # Desired Pinocchio configuration at current reference timestep.
+    v_ref: np.ndarray,               # Desired generalized velocity at current reference timestep.
+    schedule: ContactSchedule,       # Contact schedule defining stance/swing feet.
+    k: int,                          # Current trajectory node index.
+) -> np.ndarray:                     # Returns actuator torques.
+
     q_pin = mujoco_qpos_to_pinocchio_q(q_mj)
+                                    # Converts MuJoCo configuration ordering into Pinocchio ordering.
 
     tau = np.zeros(robot.nu)
+                                    # Initializes actuator torque vector.
+                                    # One torque value for each actuated joint.
 
     q_joint = q_mj[7:]
+                                    # Extracts current joint positions.
+                                    # Ignores floating-base position and quaternion.
+
     v_joint = v_mj[6:]
+                                    # Extracts current joint velocities.
+                                    # Ignores floating-base velocities.
 
     q_joint_ref = q_ref_mj[7:]
-    v_joint_ref = v_ref[6:]
+                                    # Extracts desired joint positions.
 
-    kp_joint = 45.0
-    kd_joint = 2.5
+    v_joint_ref = v_ref[6:]
+                                    # Extracts desired joint velocities.
+
+    kp_joint = 45.0                 # Joint-space proportional gain.
+    kd_joint = 2.5                  # Joint-space derivative gain.
 
     tau += (
         kp_joint * (q_joint_ref - q_joint)
+                                    # Position tracking term.
+                                    # Generates torque proportional to joint error.
+
         + kd_joint * (v_joint_ref - v_joint)
+                                    # Velocity tracking term.
+                                    # Dampens oscillations and tracks desired velocity.
     )
 
-    mass = 12.0
-    g = 9.81
+    mass = 12.0                     # Robot mass estimate.
+    g = 9.81                        # Gravitational acceleration.
 
-    kp_base_xy = 120.0
-    kd_base_xy = 35.0
-    kp_base_z = 250.0
-    kd_base_z = 45.0
+    kp_base_xy = 120.0              # Base position proportional gain in x-y.
+    kd_base_xy = 35.0               # Base velocity derivative gain in x-y.
+
+    kp_base_z = 250.0               # Base height proportional gain.
+    kd_base_z = 45.0                # Base vertical velocity gain.
 
     base_pos_error = q_ref_mj[0:3] - q_mj[0:3]
+                                    # Computes base position error:
+                                    # [x,y,z].
+
     base_vel_error = v_ref[0:3] - v_mj[0:3]
+                                    # Computes base velocity error:
+                                    # [vx,vy,vz].
 
     desired_force = np.array(
         [
-            mass * (kp_base_xy * base_pos_error[0] + kd_base_xy * base_vel_error[0]),
-            mass * (kp_base_xy * base_pos_error[1] + kd_base_xy * base_vel_error[1]),
-            mass * (g + kp_base_z * base_pos_error[2] + kd_base_z * base_vel_error[2]),
+            mass * (
+                kp_base_xy * base_pos_error[0]
+                + kd_base_xy * base_vel_error[0]
+            ),
+                                    # Desired COM force in x-direction.
+
+            mass * (
+                kp_base_xy * base_pos_error[1]
+                + kd_base_xy * base_vel_error[1]
+            ),
+                                    # Desired COM force in y-direction.
+
+            mass * (
+                g
+                + kp_base_z * base_pos_error[2]
+                + kd_base_z * base_vel_error[2]
+            ),
+                                    # Desired COM force in z-direction.
+                                    # Includes gravity compensation.
         ]
     )
 
     stance_feet = schedule.get_stance_feet(k)
-    swing_feet = schedule.get_swing_feet(k)
+                                    # Retrieves feet currently supporting the robot.
 
-    force_per_stance_foot = desired_force / max(len(stance_feet), 1)
+    swing_feet = schedule.get_swing_feet(k)
+                                    # Retrieves feet currently swinging.
+
+    force_per_stance_foot = (
+        desired_force
+        / max(len(stance_feet), 1)
+    )
+                                    # Divides desired COM force equally among stance feet.
 
     for foot in stance_feet:
+                                    # Processes each supporting foot.
+
         J = numerical_foot_tip_jacobian(
             robot,
             q_pin,
             foot,
         )
+                                    # Computes foot-tip Jacobian.
 
-        tau += J[:, 6:].T @ force_per_stance_foot
+        tau += (
+            J[:, 6:].T
+            @ force_per_stance_foot
+        )
+                                    # Converts foot force into joint torques:
+                                    #
+                                    # τ = JᵀF
+                                    #
+                                    # Uses only actuated columns.
 
-    kp_swing = 80.0
-    kd_swing = 3.0
+    kp_swing = 80.0                 # Swing-foot position gain.
+    kd_swing = 3.0                  # Swing-foot damping gain.
+                                    # (Currently unused.)
 
     for foot in swing_feet:
+                                    # Processes each swing foot.
+
         p_current = foot_tip_position(
             robot,
             q_pin,
             foot,
         )
+                                    # Current swing-foot position.
 
         p_desired = foot_tip_position(
             robot,
             q_ref_pin,
             foot,
         )
+                                    # Desired swing-foot position.
 
         error = p_desired - p_current
+                                    # Swing-foot position error.
 
         swing_force = kp_swing * error
+                                    # Desired swing-foot tracking force.
 
         J = numerical_foot_tip_jacobian(
             robot,
             q_pin,
             foot,
         )
+                                    # Foot Jacobian at current configuration.
 
-        tau += J[:, 6:].T @ swing_force
+        tau += (
+            J[:, 6:].T
+            @ swing_force
+        )
+                                    # Converts swing-foot force into joint torques:
+                                    #
+                                    # τ = JᵀF
 
     tau = np.clip(
         tau,
         -33.5,
         33.5,
     )
+                                    # Applies actuator torque limits.
 
     return tau
+                                    # Returns final torque command.
 
 
 def mujoco_feedback_validation(
-    robot: RobotModelPinocchio,
-    q_ref_mj: np.ndarray,
-    q_ref_pin: np.ndarray,
-    v_ref: np.ndarray,
-    schedule: ContactSchedule,
-    dt: float,
+    robot: RobotModelPinocchio,      # Robot wrapper containing MuJoCo and Pinocchio models.
+    q_ref_mj: np.ndarray,            # Reference MuJoCo position trajectory.
+    q_ref_pin: np.ndarray,           # Reference Pinocchio position trajectory.
+    v_ref: np.ndarray,               # Reference velocity trajectory.
+    schedule: ContactSchedule,       # Contact schedule.
+    dt: float,                       # Control timestep.
 ):
+
     robot.init_mujoco(
         model_path=MUJOCO_SCENE_PATH,
         render_mode="viewer",
     )
+                                    # Loads MuJoCo simulator and opens viewer.
 
     robot.assert_mujoco_pinocchio_dimensions()
+                                    # Verifies nq, nv, nu agree between both models.
 
     robot.mujoco_set_state(
         q_ref_mj[0],
         v_ref[0],
     )
+                                    # Initializes simulator at first reference state.
 
     robot.mujoco_forward()
+                                    # Performs forward kinematics/dynamics update.
 
-    mj_dt = float(robot.mujoco_model.opt.timestep)
+    mj_dt = float(
+        robot.mujoco_model.opt.timestep
+    )
+                                    # Retrieves MuJoCo internal integration timestep.
 
     n_substeps = max(
         1,
         int(round(dt / mj_dt)),
     )
+                                    # Computes number of MuJoCo steps per control update.
 
     q_sim = []
+                                    # Stores simulated configurations.
+
     v_sim = []
+                                    # Stores simulated velocities.
 
     N = q_ref_mj.shape[0]
+                                    # Number of trajectory nodes.
 
     for k in range(N - 1):
+                                    # Iterates through reference trajectory.
+
         for _ in range(n_substeps):
+                                    # Runs physics substeps within each control interval.
+
             q_now, v_now = robot.mujoco_get_state()
+                                    # Reads current simulator state.
 
             tau = compute_feedback_torque(
                 robot=robot,
@@ -467,37 +558,91 @@ def mujoco_feedback_validation(
                 schedule=schedule,
                 k=k,
             )
+                                    # Computes feedback control torques.
 
             robot.mujoco_step(
                 u=tau,
                 n_steps=1,
             )
+                                    # Advances MuJoCo by one integration step.
 
             if robot.mujoco_viewer is not None:
+                                    # Checks whether viewer exists.
+
                 robot.mujoco_viewer.sync()
+                                    # Updates viewer display.
 
         q_now, v_now = robot.mujoco_get_state()
+                                    # Reads state after completing control interval.
 
         q_sim.append(q_now)
+                                    # Stores simulated configuration.
+
         v_sim.append(v_now)
+                                    # Stores simulated velocity.
 
     q_sim = np.asarray(q_sim)
+                                    # Converts list to array.
+
     v_sim = np.asarray(v_sim)
+                                    # Converts list to array.
 
     q_ref_eval = q_ref_mj[1:]
-    v_ref_eval = v_ref[1:]
+                                    # Aligns reference trajectory with simulated samples.
 
-    base_error = q_sim[:, 0:3] - q_ref_eval[:, 0:3]
-    joint_error = q_sim[:, 7:] - q_ref_eval[:, 7:]
+    v_ref_eval = v_ref[1:]
+                                    # Aligns velocity trajectory with simulated samples.
+
+    base_error = (
+        q_sim[:, 0:3]
+        - q_ref_eval[:, 0:3]
+    )
+                                    # Base position tracking error.
+
+    joint_error = (
+        q_sim[:, 7:]
+        - q_ref_eval[:, 7:]
+    )
+                                    # Joint position tracking error.
 
     metrics = {
-        "base_position_error_rms": float(np.sqrt(np.mean(base_error**2))),
-        "joint_position_error_rms": float(np.sqrt(np.mean(joint_error**2))),
-        "final_base_error": float(np.linalg.norm(base_error[-1])),
-        "fell": bool(np.min(q_sim[:, 2]) < 0.15),
+        "base_position_error_rms":
+            float(
+                np.sqrt(
+                    np.mean(base_error**2)
+                )
+            ),
+                                    # RMS base position error.
+
+        "joint_position_error_rms":
+            float(
+                np.sqrt(
+                    np.mean(joint_error**2)
+                )
+            ),
+                                    # RMS joint position error.
+
+        "final_base_error":
+            float(
+                np.linalg.norm(
+                    base_error[-1]
+                )
+            ),
+                                    # Final base-position tracking error.
+
+        "fell":
+            bool(
+                np.min(q_sim[:, 2]) < 0.15
+            ),
+                                    # Robot considered fallen if body height
+                                    # drops below 15 cm.
     }
 
-    return q_sim, v_sim, metrics
+    return (
+        q_sim,                      # Simulated position trajectory.
+        v_sim,                      # Simulated velocity trajectory.
+        metrics,                    # Tracking-quality metrics.
+    )
 
 
 def main() -> None:
