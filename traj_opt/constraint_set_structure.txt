@@ -1,97 +1,272 @@
 constraint_set.py
 
+
+HELPER / DATA CONTAINER CLASSES
+
 BoundaryCondition
- ├── stores x_initial
- ├── stores x_final
- ├── stores final_position
- └── stores final_orientation
+ └── Boundary/task target storage
+      ├── x_initial
+      │    └── stores fixed initial state
+      ├── x_final
+      │    └── stores optional fixed final full state
+      ├── final_position
+      │    └── stores optional final end-effector position target
+      └── final_orientation
+           └── stores optional final end-effector orientation target
+
 
 ConstraintTolerance
- ├── stores dynamics_tolerance
- ├── stores boundary_tolerance
- ├── stores path_tolerance
- └── stores task_tolerance
+ └── General constraint tolerance storage
+      ├── dynamics_tolerance
+      │    └── stores allowed dynamics residual tolerance
+      ├── boundary_tolerance
+      │    └── stores allowed boundary residual tolerance
+      ├── path_tolerance
+      │    └── stores allowed path residual tolerance
+      └── task_tolerance
+           └── stores allowed task-space residual tolerance
+
 
 ContactConstraintConfig
- ├── stores contact_schedule
- ├── stores friction_coefficient
- ├── stores ground_height
- └── stores swing_clearance
+ └── Contact-constraint configuration
+      ├── contact_schedule
+      │    └── stores stance/swing timing object
+      ├── friction_coefficient
+      │    └── stores friction coefficient μ
+      ├── ground_height
+      │    └── stores flat-ground height
+      └── swing_clearance
+           └── stores minimum swing-foot clearance
+
 
 QuadrupedConstraintTolerance
- ├── stores stance_height_tolerance
- ├── stores stance_velocity_tolerance
- ├── stores swing_clearance_tolerance
- ├── stores force_tolerance
- └── stores inverse_dynamics_tolerance
+ └── Quadruped-specific tolerance storage
+      ├── stance_height_tolerance
+      │    └── stores allowed stance-foot height error
+      ├── stance_velocity_tolerance
+      │    └── stores allowed stance-foot velocity error
+      ├── swing_clearance_tolerance
+      │    └── stores allowed swing-foot clearance violation
+      ├── force_tolerance
+      │    └── stores allowed contact-force error
+      └── inverse_dynamics_tolerance
+           └── stores allowed inverse-dynamics residual error
+
+
+GENERAL CONSTRAINT FUNCTIONALITY
 
 ConstraintSetBase
- ├── stores robot_model
- ├── stores cost_function
- ├── stores boundary_conditions
- ├── stores tolerances
- ├── stores nq, nv, nx, nu
- ├── as_vector()
- ├── as_matrix()
- ├── split_state()
- ├── _validate_boundary_conditions()
- ├── _validate_tolerances()
- ├── validate_state()
- ├── validate_control()
- └── validate_state_control_trajectory()
+ ├── Initialization and storage
+ │    └── __init__(robot_model, cost_function, boundary_conditions, tolerances)
+ │         └── stores robot_model, cost_function, boundary conditions, tolerances, and dimensions
+ │
+ ├── Type wrappers inherited from pinocchio_kin_dyn.py
+ │    ├── as_vector(value, expected_size, name)
+ │    │    └── calls robot_model.as_vector()
+ │    ├── as_matrix(value, expected_shape, name)
+ │    │    └── validates matrix-shaped inputs
+ │    └── split_state(x)
+ │         └── calls robot_model.split_state()
+ │
+ ├── Boundary/tolerance validation
+ │    ├── _validate_boundary_conditions(boundary_conditions)
+ │    │    └── validates initial, final, position, and orientation targets
+ │    └── _validate_tolerances(tolerances)
+ │         └── checks all generic tolerances are positive
+ │
+ └── State/control trajectory validation
+      ├── validate_state(x)
+      │    └── validates one state vector
+      ├── validate_control(u)
+      │    └── validates one control vector
+      └── validate_state_control_trajectory(X, U)
+           └── validates trajectory dimensions and finite values
+
 
 DynamicsConstraints
- ├── continuous_dynamics(x, u)
- ├── euler_step(x, u, dt)
- ├── rk4_step(x, u, dt)
- ├── integrate(x, u, dt, integrator)
- ├── dynamics_defect(x_k, u_k, x_next, dt, integrator)
- └── dynamics_constraints(X, U, dt, integrator)
+ └── inherits ConstraintSetBase
+
+ ├── Dynamics-defect residuals
+ │    ├── dynamics_defect(x_next, predicted_next)
+ │    │    └── computes x_next - predicted_next
+ │    │
+ │    └── dynamics_constraints_from_predictions(X, X_predicted_next)
+ │         └── stacks dynamics defects using predictions from transcription_strategy.py
+ │
+ └── Note
+      └── continuous_dynamics(), euler_step(), rk4_step(), and integrate()
+          are now handled in transcription_strategy.py
+
 
 PathConstraints
- ├── state_limit_residual(x)
- ├── control_limit_residual(u)
- └── path_constraints(X, U)
+ └── inherits DynamicsConstraints
+
+ ├── State path constraints
+ │    └── state_limit_residual(x)
+ │         └── uses robot_model.position_limits() and robot_model.velocity_limits()
+ │
+ ├── Control path constraints
+ │    └── control_limit_residual(u)
+ │         └── uses robot_model.torque_limits()
+ │
+ └── Full path constraints
+      └── path_constraints(X, U)
+           └── stacks state-limit and control-limit residuals over the trajectory
+
 
 BoundaryConstraints
- ├── initial_state_residual(x0)
- ├── final_state_residual(xT)
- ├── final_position_residual(xT)
- ├── final_orientation_residual(xT)
- └── boundary_constraints(x0, xT)
+ └── inherits PathConstraints
+
+ ├── Initial boundary constraints
+ │    └── initial_state_residual(x0)
+ │         └── enforces x0 = x_initial
+ │
+ ├── Final full-state constraints
+ │    └── final_state_residual(xT)
+ │         └── optionally enforces xT = x_final
+ │
+ ├── Final task-position constraints
+ │    └── final_position_residual(xT)
+ │         └── uses robot_model.end_effector_position(qT)
+ │
+ ├── Final task-orientation constraints
+ │    └── final_orientation_residual(xT)
+ │         └── uses robot_model.end_effector_rotation(qT) and Pinocchio log3()
+ │
+ └── Combined boundary constraints
+      └── boundary_constraints(x0, xT)
+           └── stacks all boundary equality residuals
+
 
 VariableBounds
- ├── state_bounds()
- ├── control_bounds()
- ├── trajectory_variable_bounds(N)
- └── variable_bounds(N)
+ └── inherits BoundaryConstraints
+
+ ├── Single-node bounds
+ │    ├── state_bounds()
+ │    │    └── returns lower/upper bounds for x = [q, v]
+ │    │
+ │    └── control_bounds()
+ │         └── returns lower/upper bounds for u
+ │
+ └── Trajectory bounds
+      ├── trajectory_variable_bounds(N)
+      │    └── builds flattened bounds for all X and U variables
+      │
+      └── variable_bounds(N)
+           └── converts bounds into SciPy-compatible tuple list
+
+
+STANDARD CONSTRAINT SET
 
 ConstraintSet
- └── combines base dynamics, path, boundary, and variable-bound constraints
+ └── inherits VariableBounds
+      └── combines:
+           ├── base validation,
+           ├── dynamics-defect residuals from predictions,
+           ├── path constraints,
+           ├── boundary constraints,
+           └── variable bounds
+
+
+QUADRUPED CONTACT-AWARE CONSTRAINTS
 
 QuadrupedContactConstraintsMixin
- ├── unpack_lambda(lambda_flat)
- ├── stance_foot_height_residual(q, foot_name)
- ├── stance_foot_velocity_residual(q, v, foot_name)
- ├── swing_foot_clearance_residual(q, foot_name)
- ├── swing_foot_force_residual(lambda_dict, foot_name)
- ├── normal_force_residual(lambda_dict, foot_name)
- ├── linear_friction_cone_residuals(lambda_dict, foot_name)
- ├── inverse_dynamics_contact_residual(x, qdd, u, lambda_flat)
- └── contact_constraints_at_node(x, qdd, u, lambda_flat, k)
+ └── inherits ConstraintSet
+
+ ├── Contact-force unpacking
+ │    └── unpack_lambda(lambda_flat)
+ │         └── converts flat λ vector into foot-force dictionary
+ │
+ ├── Contact-point geometry
+ │    ├── contact_point_position(q, foot_name)
+ │    │    └── uses robot_model.foot_tip_position() if available, otherwise robot_model.foot_position()
+ │    │
+ │    └── foot_height(q, foot_name)
+ │         └── computes contact-point height above ground
+ │
+ ├── Stance-foot constraints
+ │    ├── stance_foot_height_residual(q, foot_name)
+ │    │    └── enforces stance foot height = ground height
+ │    │
+ │    └── stance_foot_velocity_residual(q, v, foot_name)
+ │         └── enforces stance foot velocity = 0
+ │
+ ├── Swing-foot constraints
+ │    ├── swing_foot_clearance_residual(q, foot_name)
+ │    │    └── enforces swing foot height ≥ swing_clearance
+ │    │
+ │    └── swing_foot_force_residual(lambda_dict, foot_name)
+ │         └── enforces swing foot contact force = 0
+ │
+ ├── Stance contact-force constraints
+ │    ├── normal_force_residual(lambda_dict, foot_name)
+ │    │    └── enforces fz ≥ 0
+ │    │
+ │    └── linear_friction_cone_residuals(lambda_dict, foot_name)
+ │         └── enforces |fx| ≤ μfz, |fy| ≤ μfz, fz ≥ 0
+ │
+ ├── Contact-aware inverse dynamics
+ │    └── inverse_dynamics_contact_residual(x, qdd, u, lambda_flat)
+ │         └── calls robot_model.inverse_dynamics_contact_residual()
+ │
+ └── Node-level contact constraints
+      └── contact_constraints_at_node(x, qdd, u, lambda_flat, k)
+           └── returns equality and inequality contact residuals for one node
+
 
 QuadrupedVariableBoundsMixin
- ├── contact_force_bounds()
- └── quadruped_node_variable_bounds()
+ └── inherits ConstraintSet
+
+ ├── Contact-force bounds
+ │    └── contact_force_bounds()
+ │         └── returns lower/upper bounds for λ
+ │
+ └── Quadruped node variable bounds
+      └── quadruped_node_variable_bounds()
+           └── combines bounds for x, u, and λ
+
+
+QUADRUPED FINAL CONSTRAINT SET
 
 QuadrupedConstraintSet
- └── combines quadruped contact constraints, quadruped bounds, and existing ConstraintSet
+ ├── inherits QuadrupedContactConstraintsMixin
+ └── inherits QuadrupedVariableBoundsMixin
+
+ ├── Initialization and storage
+ │    └── __init__(robot_model, cost_function, boundary_conditions, contact_config, ...)
+ │         └── initializes generic constraints plus contact-specific settings
+ │
+ └── Combines:
+      ├── generic path constraints,
+      ├── generic boundary constraints,
+      ├── generic bounds,
+      ├── quadruped stance/swing constraints,
+      ├── friction-cone constraints,
+      ├── contact-force constraints,
+      └── inverse-dynamics contact residuals
 
 
-SUMMARY:
-Existing ConstraintSet remains usable for fixed-base UR5-style OCPs.
-ContactConstraintConfig stores contact schedule, friction, ground height, and swing clearance.
-QuadrupedConstraintTolerance stores contact-specific numerical tolerances.
-QuadrupedContactConstraintsMixin adds stance, swing, friction, contact-force, and inverse-dynamics residuals.
-QuadrupedVariableBoundsMixin adds λ/contact-force bounds.
-QuadrupedConstraintSet is the final class for quadruped contact-aware constraint evaluation.
+INHERITANCE STRUCTURE
+
+ConstraintSetBase
+      ↓
+DynamicsConstraints
+      ↓
+PathConstraints
+      ↓
+BoundaryConstraints
+      ↓
+VariableBounds
+      ↓
+ConstraintSet
+
+
+QuadrupedContactConstraintsMixin
+      ↓
+QuadrupedConstraintSet
+
+QuadrupedVariableBoundsMixin
+      ↓
+QuadrupedConstraintSet
+
+

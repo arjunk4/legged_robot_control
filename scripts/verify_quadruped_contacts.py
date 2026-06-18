@@ -1,4 +1,4 @@
-from traj_opt.robot_model_pinocchio import RobotModelPinocchio
+from traj_opt.pinocchio_kin_dyn import RobotModelPinocchio
 from robots.quadruped.config import *
 
 robot = RobotModelPinocchio(

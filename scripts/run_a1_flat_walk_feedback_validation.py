@@ -12,7 +12,7 @@ from robots.quadruped.config import (
     BASE_VELOCITY_DOFS,
 )
 
-from traj_opt.robot_model_pinocchio import RobotModelPinocchio
+from traj_opt.pinocchio_kin_dyn import RobotModelPinocchio
 from traj_opt.contact_schedule import ContactSchedule
 from traj_opt.lipm_reference import LIPMReferenceGenerator
 from traj_opt.casadi_walk_ocp import QuadrupedCasadiModel, WalkingOCP

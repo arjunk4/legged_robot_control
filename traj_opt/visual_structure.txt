@@ -1,0 +1,339 @@
+visual.py
+
+
+TYPE ALIASES
+
+ArrayLike
+ └── allows functions to accept either Python sequences or NumPy arrays
+
+ModelFileType
+ └── records supported robot model file formats (URDF, MJCF)
+
+RenderMode
+ └── records supported MuJoCo rendering modes
+
+
+HELPER / DATA CONTAINER CLASSES
+
+MujocoValidationResult
+ └── MuJoCo validation result storage
+      ├── q_sim
+      │    └── stores simulated configuration trajectory
+      ├── v_sim
+      │    └── stores simulated velocity trajectory
+      ├── q_ref
+      │    └── stores reference configuration trajectory
+      ├── v_ref
+      │    └── stores reference velocity trajectory
+      ├── tracking_error_rms
+      │    └── stores RMS tracking error
+      ├── final_q_error_norm
+      │    └── stores final configuration error norm
+      ├── fell_below_height
+      │    └── stores fall detection flag
+      └── final_time
+           └── stores final simulation time
+
+
+GEPETTO VISUALIZATION
+
+GepettoViewer
+
+ ├── Viewer initialization
+ │
+ │    └── init_viewer(load_model)
+ │         └── initializes and connects to Gepetto Viewer
+ │
+ └── Robot display
+      │
+      └── display(q)
+           └── displays a robot configuration in Gepetto
+
+
+MUJOCO CORE FUNCTIONALITY
+
+MujocoSuper
+
+ ├── MuJoCo dependency handling
+ │
+ │    └── require_mujoco()
+ │         └── checks MuJoCo installation
+ │
+ ├── MuJoCo initialization
+ │
+ │    ├── init_mujoco(model_path, render_mode)
+ │    │    └── loads URDF/MJCF into MuJoCo and optionally opens viewer
+ │    │
+ │    ├── close_mujoco_viewer()
+ │    │    └── closes MuJoCo viewer
+ │    │
+ │    ├── _require_mujoco_initialized()
+ │    │    └── verifies MuJoCo model/data exist
+ │    │
+ │    └── assert_mujoco_pinocchio_dimensions()
+ │         └── verifies Pinocchio and MuJoCo dimensions match
+ │
+ ├── Quaternion convention conversion
+ │
+ │    ├── mujoco_qpos_to_pinocchio_q()
+ │    │    └── converts MuJoCo floating-base quaternion ordering
+ │    │
+ │    └── pinocchio_q_to_mujoco_qpos()
+ │         └── converts Pinocchio floating-base quaternion ordering
+ │
+ ├── Home configuration utilities
+ │
+ │    ├── get_mujoco_home_qpos()
+ │    │    └── retrieves MuJoCo home/keyframe configuration
+ │    │
+ │    └── get_pinocchio_home_q()
+ │         └── retrieves home configuration in Pinocchio convention
+ │
+ ├── MuJoCo state access
+ │
+ │    ├── mujoco_set_state(q,v)
+ │    │    └── writes q and v into MuJoCo state
+ │    │
+ │    ├── mujoco_get_state()
+ │    │    └── reads q and v from MuJoCo state
+ │    │
+ │    └── mujoco_forward()
+ │         └── updates MuJoCo derived quantities without stepping time
+ │
+ ├── URDF/MJCF conversion
+ │
+ │    ├── convert_urdf_to_mjcf()
+ │    │    └── converts current robot URDF into MJCF
+ │    │
+ │    ├── create_mujoco_safe_urdf()
+ │    │    └── replaces package:// paths with absolute paths
+ │    │
+ │    └── convert_urdf_to_mjcf_from_path()
+ │         └── converts arbitrary URDF into MJCF
+ │
+ ├── Contact-force utilities
+ │
+ │    ├── unpack_contact_forces(lambda_flat)
+ │    │    └── converts flat λ vector into foot-force dictionary
+ │    │
+ │    └── pack_contact_forces(contact_forces)
+ │         └── converts foot-force dictionary into flat λ vector
+ │
+ └── Contact geometry utilities
+      │
+      └── foot_height(q, foot_name, ground_height)
+           └── computes foot height above flat ground
+
+
+MUJOCO PLAYBACK
+
+MujocoPlayback
+ └── inherits MujocoSuper
+
+ ├── State visualization
+ │
+ │    └── mujoco_display(q,v)
+ │         └── displays one robot state in MuJoCo
+ │
+ ├── Trajectory playback
+ │
+ │    ├── mujoco_play_trajectory(q_traj, v_traj, dt)
+ │    │    └── animates a reference trajectory
+ │    │
+ │    └── playback_in_mujoco(q_ref, v_ref, dt)
+ │         └── opens viewer and plays a planned trajectory
+ │
+ └── Purpose
+      └── visualization only
+           └── no physics feedback
+
+
+MUJOCO PHYSICS
+
+MujocoPhysics
+ └── inherits MujocoPlayback
+
+ ├── Physics stepping
+ │
+ │    └── mujoco_step(u, n_steps)
+ │         └── advances MuJoCo physics simulation
+ │
+ ├── Rollout simulation
+ │
+ │    └── mujoco_rollout(q0, v0, u_traj, n_substeps)
+ │         └── simulates future robot motion under controls
+ │
+ ├── Trajectory validation
+ │
+ │    └── mujoco_validate_trajectory(
+ │           q_ref,
+ │           v_ref,
+ │           u_traj,
+ │           ...
+ │       )
+ │         └── compares MuJoCo simulation against reference trajectory
+ │
+ └── Purpose
+      └── physics-based validation
+           ├── rollout
+           ├── tracking analysis
+           ├── error metrics
+           └── fall detection
+
+
+VISUALIZATION SUPERCLASS
+
+RobotVisualization
+ ├── inherits MujocoPhysics
+ └── inherits GepettoViewer
+
+ Purpose:
+
+ ├── exposes Gepetto functionality
+ ├── exposes MuJoCo playback functionality
+ ├── exposes MuJoCo rollout functionality
+ ├── exposes MuJoCo validation functionality
+ ├── exposes URDF → MJCF conversion tools
+ └── acts as single visualization superclass
+
+
+GepettoViewer
+      │
+      │
+      ▼
+
+RobotVisualization
+
+
+MujocoSuper
+      │
+      ▼
+MujocoPlayback
+      │
+      ▼
+MujocoPhysics
+      │
+      ▼
+RobotVisualization
+
+
+Pinocchio Trajectory Optimization
+      │
+      ▼
+q(t), v(t)
+      │
+      ▼
+MujocoPlayback
+      │
+      ▼
+mujoco_play_trajectory()
+      │
+      ▼
+Visual inspection
+
+
+Pinocchio Trajectory Optimization
+      │
+      ▼
+q(t), v(t), u(t)
+      │
+      ▼
+MujocoPhysics
+      │
+      ▼
+mujoco_rollout()
+      │
+      ▼
+MuJoCo Physics Engine
+      │
+      ▼
+q_sim(t), v_sim(t)
+      │
+      ▼
+mujoco_validate_trajectory()
+      │
+      ▼
+tracking error
+fall detection
+trajectory validation
+
+
+URDF
+      │
+      ▼
+create_mujoco_safe_urdf()
+      │
+      ▼
+safe URDF
+      │
+      ▼
+convert_urdf_to_mjcf()
+      │
+      ▼
+MJCF
+      │
+      ▼
+init_mujoco()
+      │
+      ▼
+MuJoCo simulation
+
+
+pinocchio_kin_dyn.py
+      │
+      ▼
+RobotModelPinocchio
+      │
+      ▼
+Cost Function
+      │
+      ▼
+Constraint Set
+      │
+      ▼
+Transcription Strategy
+      │
+      ▼
+Solver
+      │
+      ▼
+Optimal Trajectory
+
+      q(t)
+      v(t)
+      u(t)
+      λ(t)
+
+      │
+      ▼
+
+visual.py
+
+      │
+      ├── GepettoViewer
+      │      └── visualize optimization result
+      │
+      ├── MujocoPlayback
+      │      └── animate optimization result
+      │
+      └── MujocoPhysics
+             └── validate optimization result under physics
+
+      ▼
+
+Validated Robot Motion
+
+GepettoViewer
+    → visualization only
+
+MujocoSuper
+    → MuJoCo infrastructure
+
+MujocoPlayback
+    → animation only
+
+MujocoPhysics
+    → simulation and validation
+
+RobotVisualization
+    → unified interface for the rest of the codebase

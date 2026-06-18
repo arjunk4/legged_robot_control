@@ -12,7 +12,7 @@ from robots.ur.config import (  # Imports UR robot-specific paths and constants.
     DEFAULT_IGNORE_GRAVITY,  # Whether gravity is ignored.
 )
 
-from traj_opt.robot_model_pinocchio import RobotModelPinocchio  # Imports Pinocchio robot wrapper.
+from traj_opt.pinocchio_kin_dyn import RobotModelPinocchio  # Imports Pinocchio robot wrapper.
 from traj_opt.cost_function import CostFunction, CostTargets  # Imports OCP cost classes.
 from traj_opt.constraint_set import ConstraintSet, BoundaryCondition  # Imports constraint classes.
 from traj_opt.transcription_strategy import TranscriptionStrategy, TranscriptionConfig  # Imports multiple shooting.

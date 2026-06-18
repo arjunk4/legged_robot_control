@@ -6,7 +6,7 @@ from robots.ur.config import (
     DEFAULT_IGNORE_GRAVITY,
 )
 
-from traj_opt.robot_model_pinocchio import RobotModelPinocchio
+from traj_opt.pinocchio_kin_dyn import RobotModelPinocchio
 
 
 print("URDF_PATH =", DEFAULT_URDF_PATH)

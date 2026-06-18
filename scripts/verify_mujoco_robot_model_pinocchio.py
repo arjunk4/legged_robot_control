@@ -2,7 +2,7 @@ from pathlib import Path  # Imports Path for file handling.
 import tempfile  # Imports tempfile for temporary test directories.
 import numpy as np  # Imports NumPy for vectors and arrays.
 
-from traj_opt.robot_model_pinocchio import RobotModelPinocchio  # Imports updated model-agnostic robot class.
+from traj_opt.pinocchio_kin_dyn import RobotModelPinocchio  # Imports updated model-agnostic robot class.
 
 
 def write_test_mjcf(path: Path) -> None:  # Defines helper to write a minimal MJCF robot.

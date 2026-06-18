@@ -1,72 +1,220 @@
 transcription_strategy.py
 
+
+TYPE ALIASES
+
+IntegratorName
+ └── supported integration method names
+      ├── "euler"
+      │    └── forward Euler integration
+      └── "rk4"
+           └── fourth-order Runge-Kutta integration
+
+
+HELPER / DATA CONTAINER CLASSES
+
 TranscriptionConfig
- ├── stores N
- ├── stores T
- ├── stores dt
- └── stores integrator
+ └── Transcription setting storage
+      ├── N
+      │    └── stores number of shooting intervals
+      ├── T
+      │    └── stores total trajectory duration
+      ├── dt
+      │    └── stores timestep, or computes it as T / N
+      └── integrator
+           └── stores selected integration method
+
 
 InitialGuess
- ├── stores X
- └── stores U
+ └── Standard initial guess storage
+      ├── X
+      │    └── stores state trajectory guess
+      └── U
+           └── stores control trajectory guess
+
 
 QuadrupedInitialGuess
- ├── stores X
- ├── stores U
- └── stores Lambda
+ └── Quadruped initial guess storage
+      ├── X
+      │    └── stores state trajectory guess
+      ├── U
+      │    └── stores control trajectory guess
+      └── Lambda
+           └── stores contact-force trajectory guess
+
+
+GENERAL TRANSCRIPTION FUNCTIONALITY
 
 TranscriptionStrategyBase
- ├── stores robot_model
- ├── stores cost_function
- ├── stores constraint_set
- ├── stores config
- ├── stores nq, nv, nx, nu
- ├── validate_config()
- ├── validate_trajectory()
- ├── number_of_decision_variables()
- ├── pack_decision_variables()
- └── unpack_decision_variables()
+ ├── Initialization and storage
+ │    └── __init__(robot_model, cost_function, constraint_set, config)
+ │         └── stores robot model, cost function, constraint set, config, and dimensions
+ │
+ ├── Vector and matrix helpers
+ │    ├── as_vector(value, expected_size, name)
+ │    │    └── converts inputs into fixed-size numeric vectors
+ │    └── as_matrix(value, expected_shape, name)
+ │         └── converts inputs into fixed-size numeric matrices
+ │
+ ├── Config and trajectory validation
+ │    ├── validate_config()
+ │    │    └── validates N, T, dt, and integrator choice
+ │    └── validate_trajectory(X, U)
+ │         └── validates state/control trajectory shapes
+ │
+ ├── Dynamics discretization helpers
+ │    ├── continuous_dynamics(x, u)
+ │    │    └── evaluates xdot = f(x,u) using robot_model.dynamics()
+ │    ├── euler_step(x, u, dt)
+ │    │    └── computes x_next = x + dt f(x,u)
+ │    ├── rk4_step(x, u, dt)
+ │    │    └── computes one RK4 integration step
+ │    └── integrate(x, u, dt, integrator)
+ │         └── dispatches to Euler or RK4
+ │
+ └── Standard decision-variable handling
+      ├── number_of_decision_variables()
+      │    └── returns scalar size of z = [X, U]
+      ├── pack_decision_variables(X, U)
+      │    └── converts X and U into flat decision vector z
+      └── unpack_decision_variables(z)
+           └── converts flat decision vector z back into X and U
+
+
+MULTIPLE SHOOTING
 
 MultipleShooting
- ├── create_initial_guess()
- ├── objective(z)
- ├── equality_constraints(z)
- ├── inequality_constraints(z)
- ├── scipy_constraints()
- ├── scipy_bounds()
- └── transcribe()
+ └── inherits TranscriptionStrategyBase
+
+ ├── Initial guess generation
+ │    └── create_initial_guess(x_initial, x_final, u_initial)
+ │         └── creates initial X and U guesses
+ │
+ ├── Objective evaluation
+ │    └── objective(z)
+ │         └── evaluates running cost and terminal cost
+ │
+ ├── Dynamics-defect constraints
+ │    ├── dynamics_defect(x_k, u_k, x_next)
+ │    │    └── computes x_next - integrate(x_k, u_k, dt)
+ │    └── dynamics_constraints(X, U)
+ │         └── stacks all multiple-shooting defects
+ │
+ ├── NLP constraint evaluation
+ │    ├── equality_constraints(z)
+ │    │    └── stacks dynamics defects and boundary residuals
+ │    └── inequality_constraints(z)
+ │         └── evaluates path constraints
+ │
+ ├── SciPy adapter methods
+ │    ├── scipy_constraints()
+ │    │    └── returns SciPy-compatible equality/inequality constraints
+ │    └── scipy_bounds()
+ │         └── returns SciPy-compatible decision-variable bounds
+ │
+ └── NLP packaging
+      └── transcribe(initial_guess)
+           └── returns full NLP package for solver
+
+
+PLACEHOLDER TRANSCRIPTION METHODS
 
 DirectCollocation
- └── placeholder only
+ └── inherits TranscriptionStrategyBase
+      └── transcribe()
+           └── placeholder for future direct-collocation implementation
+
 
 DDPILQR
- └── placeholder only
+ └── inherits TranscriptionStrategyBase
+      └── transcribe()
+           └── placeholder for future DDP/iLQR implementation
+
 
 TranscriptionStrategy
  └── inherits MultipleShooting
+      └── default standard transcription class
+
+
+QUADRUPED CONTACT TRANSCRIPTION
 
 QuadrupedContactTranscriptionMixin
- ├── lambda_size()
- ├── validate_quadruped_trajectory(X, U, Lambda)
- ├── pack_quadruped_decision_variables(X, U, Lambda)
- └── unpack_quadruped_decision_variables(z)
+
+ ├── Contact-force sizing
+ │    └── lambda_size()
+ │         └── returns 3 × number_of_contacts
+ │
+ ├── Quadruped trajectory validation
+ │    └── validate_quadruped_trajectory(X, U, Lambda)
+ │         └── validates X, U, and Lambda shapes
+ │
+ ├── Quadruped decision-variable sizing
+ │    └── quadruped_number_of_decision_variables()
+ │         └── returns scalar size of z = [X, U, Lambda]
+ │
+ ├── Quadruped decision-variable packing
+ │    └── pack_quadruped_decision_variables(X, U, Lambda)
+ │         └── converts X, U, Lambda into flat vector z
+ │
+ └── Quadruped decision-variable unpacking
+      └── unpack_quadruped_decision_variables(z)
+           └── converts flat z back into X, U, Lambda
+
+
+QUADRUPED MULTIPLE SHOOTING
 
 QuadrupedMultipleShooting
- ├── create_initial_guess()
- ├── objective(z)
- ├── equality_constraints(z)
- ├── inequality_constraints(z)
- ├── scipy_constraints()
- ├── scipy_bounds()
- └── transcribe()
+ ├── inherits QuadrupedContactTranscriptionMixin
+ └── inherits MultipleShooting
+
+ ├── Initial guess generation
+ │    └── create_initial_guess(x_initial)
+ │         └── creates X, U, and Lambda guesses with stance-foot normal forces
+ │
+ ├── Objective evaluation
+ │    └── objective(z)
+ │         └── evaluates quadruped-specific cost if available, otherwise standard cost
+ │
+ ├── Contact-aware NLP constraints
+ │    ├── equality_constraints(z)
+ │    │    └── stacks boundary constraints, dynamics defects, and contact equality constraints
+ │    └── inequality_constraints(z)
+ │         └── stacks path constraints and contact inequality constraints
+ │
+ ├── SciPy adapter methods
+ │    ├── scipy_constraints()
+ │    │    └── returns SciPy-compatible quadruped constraints
+ │    └── scipy_bounds()
+ │         └── returns bounds for X, U, and Lambda
+ │
+ └── NLP packaging
+      └── transcribe(initial_guess)
+           └── returns full quadruped contact-aware NLP package
+
+
+FINAL TRANSCRIPTION CLASS
 
 QuadrupedTranscriptionStrategy
  └── inherits QuadrupedMultipleShooting
+      └── final quadruped transcription class for contact-aware OCPs
+
+INHERITANCE STRUCTURE
+
+TranscriptionStrategyBase
+      ↓
+MultipleShooting
+      ↓
+TranscriptionStrategy
 
 
-SUMMARY:
-Existing MultipleShooting still supports UR5-style decision variables X and U.
-QuadrupedInitialGuess adds Lambda/contact-force trajectory to the initial guess.
-QuadrupedContactTranscriptionMixin adds packing/unpacking for X, U, Lambda.
-QuadrupedMultipleShooting extends multiple shooting to include contact forces as decision variables.
-QuadrupedTranscriptionStrategy is the final quadruped transcription class for contact-aware OCPs.
+TranscriptionStrategyBase
+ ├── DirectCollocation
+ └── DDPILQR
+
+
+QuadrupedTranscriptionStrategy
+      ↓
+QuadrupedMultipleShooting
+ ├── QuadrupedContactTranscriptionMixin
+ └── MultipleShooting
+      └── TranscriptionStrategyBase
