@@ -1,1019 +1,706 @@
 from __future__ import annotations  # Enables postponed evaluation of type hints.
 
 from dataclasses import dataclass  # Imports dataclass for lightweight data containers.
-from typing import Optional, Tuple  # Imports optional and tuple typing helpers.
+from typing import Optional, Sequence, Any, Tuple  # Imports typing helpers.
 
 import numpy as np  # Imports NumPy for numerical arrays.
 
-from traj_opt.pinocchio_kin_dyn import (  # Imports robot-model types from Pinocchio kinematics/dynamics file.
-    RobotDynamics,  # Imports base class that provides robot dynamics and inherited kinematics.
+try:  # Tries to import CasADi.
+    import casadi as ca  # Imports CasADi for symbolic residual construction.
+except ImportError:  # Handles missing CasADi.
+    ca = None  # Keeps numeric constraint evaluation usable without CasADi.
+
+try:  # Tries to import Pinocchio.
+    import pinocchio as pin  # Imports Pinocchio for orientation conversions.
+except ImportError:  # Handles missing Pinocchio.
+    pin = None  # Keeps non-orientation functionality usable.
+
+from traj_opt.pinocchio_kin_dyn import (  # Imports robot-model types and helpers.
+    SingleRigidBodyDynamics,  # Imports SRB dynamics superclass.
     ArrayLike,  # Imports accepted array-like type alias.
 )
 
-from traj_opt.cost_function import CostFunction  # Imports cost-function class.
+
+@dataclass  # Converts this class into a dataclass.
+class BoundaryCondition:  # Stores SRB boundary constraints.
+    """
+    Stores boundary constraints for the centroidal SRB trot OCP.
+
+    State convention:
+        x = [c, c_dot, q_base_xyzw, omega]
+
+    Boundary quantities:
+        initial/final state,
+        initial/final COM velocity,
+        initial/final COM acceleration,
+        initial/final angular velocity,
+        initial/final twist,
+        initial/final contact force,
+        final orientation.
+    """
+
+    x_initial: np.ndarray  # Stores fixed initial SRB state.
+    x_final: Optional[np.ndarray] = None  # Stores optional fixed final SRB state.
+
+    lambda_initial: Optional[np.ndarray] = None  # Stores optional initial flat contact-force vector.
+    lambda_final: Optional[np.ndarray] = None  # Stores optional final flat contact-force vector.
+
+    initial_linear_velocity: Optional[np.ndarray] = None  # Stores optional initial COM linear velocity.
+    final_linear_velocity: Optional[np.ndarray] = None  # Stores optional final COM linear velocity.
+
+    initial_linear_acceleration: Optional[np.ndarray] = None  # Stores optional initial COM acceleration.
+    final_linear_acceleration: Optional[np.ndarray] = None  # Stores optional final COM acceleration.
+
+    initial_angular_velocity: Optional[np.ndarray] = None  # Stores optional initial base angular velocity.
+    final_angular_velocity: Optional[np.ndarray] = None  # Stores optional final base angular velocity.
+
+    initial_twist: Optional[np.ndarray] = None  # Stores optional initial twist [linear velocity, angular velocity].
+    final_twist: Optional[np.ndarray] = None  # Stores optional final twist [linear velocity, angular velocity].
+
+    final_orientation: Optional[np.ndarray] = None  # Stores optional final orientation as quaternion, RPY, or rotation matrix.
 
 
 @dataclass  # Converts this class into a dataclass.
-class BoundaryCondition:  # Stores boundary/task constraints.
+class QuadrupedSRBTrotConstraintSettings:  # Stores task-specific SRB trot constraint settings.
     """
-    Stores boundary/task constraints.
+    Stores task-specific settings for SRB trotting constraints.
 
-    x_initial:
-        Fixed initial state.
+    This replaces the old ContactConstraintConfig.
 
-    x_final:
-        Optional fixed final full state.
-
-    final_position:
-        Optional final end-effector position target.
-
-    final_orientation:
-        Optional final end-effector orientation target as a 3x3 rotation matrix.
+    Purpose:
+        Keep contact schedule, foothold references, friction coefficient,
+        COM height bounds, reachability bounds, and force limits together.
     """
 
-    x_initial: np.ndarray  # Stores fixed initial state.
-    x_final: Optional[np.ndarray] = None  # Stores optional fixed final state.
-    final_position: Optional[np.ndarray] = None  # Stores optional final end-effector position.
-    final_orientation: Optional[np.ndarray] = None  # Stores optional final end-effector orientation.
+    contact_schedule: Any  # Stores contact schedule object.
+    footstep_reference: Any  # Stores fixed foothold reference object.
+
+    friction_coefficient: float = 0.6  # Stores friction coefficient mu.
+    ground_height: float = 0.0  # Stores flat-ground z height.
+
+    com_height_min: float = 0.20  # Stores minimum allowed COM height.
+    com_height_max: float = 0.45  # Stores maximum allowed COM height.
+
+    max_reach: float = 0.45  # Stores maximum allowed horizontal COM-to-foot reach.
+    max_vertical_force: float = 250.0  # Stores maximum vertical GRF per foot.
 
 
 @dataclass  # Converts this class into a dataclass.
-class ConstraintTolerance:  # Stores generic constraint tolerances.
+class QuadrupedSRBTrotConstraintTolerances:  # Stores task-specific constraint tolerances.
     """
-    Stores numerical tolerances.
+    Stores tolerances for the SRB trot constraint set.
 
-    Tolerance means the allowed small numerical error.
-    In optimization, equality constraints are often satisfied approximately,
-    not perfectly.
+    These tolerances are not used as optimizer bounds directly unless
+    the transcription/solver chooses to soften constraints.
     """
 
-    dynamics_tolerance: float = 1e-6  # Stores dynamics residual tolerance.
-    boundary_tolerance: float = 1e-6  # Stores boundary residual tolerance.
-    path_tolerance: float = 1e-6  # Stores path residual tolerance.
-    task_tolerance: float = 1e-6  # Stores task-space residual tolerance.
+    dynamics_tolerance: float = 1e-6  # Stores tolerance for SRB dynamics residuals.
+    continuity_tolerance: float = 1e-6  # Stores tolerance for multiple-shooting continuity defects.
+    boundary_tolerance: float = 1e-6  # Stores tolerance for boundary residuals.
+    com_height_tolerance: float = 1e-5  # Stores tolerance for COM height inequality residuals.
+    reachability_tolerance: float = 1e-5  # Stores tolerance for reachability residuals.
+    force_tolerance: float = 1e-6  # Stores tolerance for contact-force residuals.
+    friction_tolerance: float = 1e-6  # Stores tolerance for friction-cone residuals.
 
 
-@dataclass  # Converts this class into a dataclass.
-class ContactConstraintConfig:  # Stores quadruped contact-constraint settings.
-    contact_schedule: object  # Stores contact schedule object.
-    friction_coefficient: float = 0.6  # Stores friction coefficient.
-    ground_height: float = 0.0  # Stores flat-ground height.
-    swing_clearance: float = 0.03  # Stores minimum swing-foot clearance.
-
-
-@dataclass  # Converts this class into a dataclass.
-class QuadrupedConstraintTolerance:  # Stores quadruped-specific tolerances.
-    stance_height_tolerance: float = 1e-4  # Stores stance-foot height tolerance.
-    stance_velocity_tolerance: float = 1e-4  # Stores stance-foot velocity tolerance.
-    swing_clearance_tolerance: float = 1e-4  # Stores swing-clearance tolerance.
-    force_tolerance: float = 1e-6  # Stores contact-force tolerance.
-    inverse_dynamics_tolerance: float = 1e-4  # Stores inverse-dynamics residual tolerance.
-
-
-class ConstraintSetBase:  # Defines base superclass for all constraints.
+class ConstraintSetBase:  # Defines base superclass for all constraint sets.
     """
-    Base superclass for all constraints.
+    Base superclass for SRB constraints.
 
-    This class stores:
-    - robot model
-    - optional cost function
-    - boundary conditions
-    - numerical tolerances
-    - type wrappers and validation helpers
+    Purpose:
+        Store the robot model, boundary conditions, task settings,
+        dimensions, and reusable validation helpers.
     """
 
     def __init__(  # Defines constructor.
         self,  # Refers to current object.
-        robot_model: RobotDynamics,  # Receives robot model with dynamics and inherited kinematics.
-        cost_function: Optional[CostFunction] = None,  # Receives optional cost function.
-        boundary_conditions: Optional[BoundaryCondition] = None,  # Receives optional boundary conditions.
-        tolerances: Optional[ConstraintTolerance] = None,  # Receives optional generic tolerances.
+        robot_model: SingleRigidBodyDynamics,  # Receives robot model with SRB dynamics.
+        boundary_conditions: BoundaryCondition,  # Receives SRB boundary conditions.
+        settings: QuadrupedSRBTrotConstraintSettings,  # Receives SRB trot settings.
+        tolerances: Optional[QuadrupedSRBTrotConstraintTolerances] = None,  # Receives optional tolerances.
     ) -> None:  # Returns nothing.
 
-        if not isinstance(robot_model, RobotDynamics):  # Checks that robot model has dynamics functionality.
-            raise TypeError(  # Raises type error for invalid robot model.
-                "robot_model must inherit from RobotDynamics."
-            )
-
-        if cost_function is not None and not isinstance(cost_function, CostFunction):  # Checks cost-function type.
-            raise TypeError(  # Raises type error for invalid cost function.
-                "cost_function must be None or an instance of CostFunction."
-            )
+        if not isinstance(robot_model, SingleRigidBodyDynamics):  # Checks robot model type.
+            raise TypeError("robot_model must inherit from SingleRigidBodyDynamics.")  # Raises type error.
 
         self.robot_model = robot_model  # Stores robot model.
 
-        self.cost_function = cost_function  # Stores cost function.
-
-        self.nq = robot_model.nq  # Stores configuration dimension.
-
-        self.nv = robot_model.nv  # Stores velocity dimension.
-
-        self.nx = robot_model.nx  # Stores state dimension.
-
-        self.nu = robot_model.nu  # Stores control dimension.
-
-        if boundary_conditions is None:  # Checks whether boundary conditions were omitted.
-            boundary_conditions = BoundaryCondition(  # Creates default boundary conditions.
-                x_initial=np.zeros(self.nx),  # Uses zero initial state.
-            )
+        self.nx_srbd = 13  # Stores SRB state size [c, c_dot, q_base, omega].
+        self.n_lambda = 3 * int(robot_model.number_of_contacts)  # Stores flat lambda size.
 
         self.boundary_conditions = boundary_conditions  # Stores boundary conditions.
+        self.settings = settings  # Stores task-specific constraint settings.
+        self.tolerances = tolerances or QuadrupedSRBTrotConstraintTolerances()  # Stores tolerances.
 
-        self.tolerances = tolerances if tolerances is not None else ConstraintTolerance()  # Stores generic tolerances.
+        self._validate_boundary_conditions(self.boundary_conditions)  # Validates boundary conditions.
+        self._validate_settings(self.settings)  # Validates task settings.
+        self._validate_tolerances(self.tolerances)  # Validates task tolerances.
 
-        self._validate_boundary_conditions(self.boundary_conditions)  # Validates boundary-condition dimensions.
+    def is_casadi_type(  # Checks whether value is a CasADi object.
+        self,  # Refers to current object.
+        value: Any,  # Receives arbitrary value.
+    ) -> bool:  # Returns True if CasADi type.
 
-        self._validate_tolerances(self.tolerances)  # Validates generic tolerances.
+        if ca is None:  # Checks missing CasADi.
+            return False  # Returns False when CasADi is unavailable.
 
-    # ------------------------------------------------------------------
-    # Type wrappers
-    # ------------------------------------------------------------------
+        return isinstance(value, (ca.SX, ca.MX, ca.DM))  # Checks CasADi types.
 
     def as_vector(  # Converts input into validated vector.
         self,  # Refers to current object.
         value: ArrayLike,  # Receives input value.
         expected_size: int,  # Receives expected vector size.
-        name: str,  # Receives variable name for error messages.
+        name: str,  # Receives variable name.
     ) -> np.ndarray:  # Returns NumPy vector.
-        """
-        Convert input into a clean NumPy vector.
 
-        This allows the user to pass lists, tuples, or arrays,
-        while the internal code always receives a NumPy array.
-        """
+        return self.robot_model.as_vector(value, expected_size, name)  # Delegates validation to robot model.
 
-        return self.robot_model.as_vector(  # Uses inherited robot-model vector validator from pinocchio_kin_dyn.py.
-            value,  # Passes input value.
-            expected_size,  # Passes expected size.
-            name,  # Passes variable name.
-        )
-
-    def as_matrix(  # Converts input into validated matrix.
+    def _concat(  # Concatenates numeric or symbolic residual blocks.
         self,  # Refers to current object.
-        value: ArrayLike,  # Receives input value.
-        expected_shape: Tuple[int, int],  # Receives expected matrix shape.
-        name: str,  # Receives variable name for error messages.
-    ) -> np.ndarray:  # Returns NumPy matrix.
-        """
-        Convert input into a clean NumPy matrix.
-        """
+        blocks: Sequence[Any],  # Receives list of residual blocks.
+    ):  # Returns concatenated residual vector.
 
-        mat = np.asarray(value, dtype=float)  # Converts input to float NumPy array.
+        blocks = [block for block in blocks if block is not None]  # Removes None blocks.
 
-        if mat.shape != expected_shape:  # Checks matrix shape.
-            raise ValueError(  # Raises shape error.
-                f"{name} must have shape {expected_shape}, "
-                f"but got shape {mat.shape}."
-            )
+        if len(blocks) == 0:  # Checks empty list.
+            return np.array([], dtype=float)  # Returns empty numeric vector.
 
-        if not np.all(np.isfinite(mat)):  # Checks finite values.
-            raise ValueError(f"{name} contains NaN or infinity.")  # Raises numeric error.
+        if any(self.is_casadi_type(block) for block in blocks):  # Checks symbolic case.
+            return ca.vertcat(*blocks)  # Returns symbolic vertical concatenation.
 
-        return mat  # Returns validated matrix.
+        return np.concatenate([np.asarray(block, dtype=float).reshape(-1) for block in blocks])  # Returns numeric concatenation.
 
-    def split_state(  # Splits state into q and v.
+    def split_srbd_state(  # Splits SRB state.
         self,  # Refers to current object.
-        x: ArrayLike,  # Receives state vector.
-    ) -> Tuple[np.ndarray, np.ndarray]:  # Returns q and v.
-        """
-        Split state x into q and v.
+        x: Any,  # Receives SRB state.
+    ):  # Returns c, cdot, qbase, omega.
 
-        x = [q, v]
-        """
+        if self.is_casadi_type(x):  # Checks symbolic state.
+            c = x[0:3]  # Extracts symbolic COM position.
+            cdot = x[3:6]  # Extracts symbolic COM velocity.
+            qbase = x[6:10]  # Extracts symbolic base quaternion.
+            omega = x[10:13]  # Extracts symbolic angular velocity.
+            return c, cdot, qbase, omega  # Returns symbolic components.
 
-        return self.robot_model.split_state(x)  # Uses inherited robot-model state splitter from pinocchio_kin_dyn.py.
+        x = self.as_vector(x, self.nx_srbd, "x_srbd")  # Validates numeric SRB state.
+        c = x[0:3]  # Extracts COM position.
+        cdot = x[3:6]  # Extracts COM velocity.
+        qbase = x[6:10]  # Extracts base quaternion.
+        omega = x[10:13]  # Extracts angular velocity.
+        return c, cdot, qbase, omega  # Returns numeric components.
 
-    # ------------------------------------------------------------------
-    # Validation
-    # ------------------------------------------------------------------
+    def validate_lambda_flat(  # Validates flat contact-force vector.
+        self,  # Refers to current object.
+        lambda_flat: ArrayLike,  # Receives flat lambda vector.
+    ) -> np.ndarray:  # Returns validated lambda vector.
 
-    def _validate_boundary_conditions(  # Validates boundary condition dimensions.
+        return self.as_vector(lambda_flat, self.n_lambda, "lambda_flat")  # Validates lambda size.
+
+    def lambda_to_dict(  # Converts flat lambda into dictionary using robot-model helper.
+        self,  # Refers to current object.
+        lambda_flat: Any,  # Receives flat lambda vector.
+    ) -> dict[str, Any]:  # Returns foot_name -> force dictionary.
+
+        if hasattr(self.robot_model, "unpack_lambda"):  # Checks if robot model implements lambda unpacking.
+            return self.robot_model.unpack_lambda(lambda_flat)  # Uses robot-model implementation.
+
+        if self.is_casadi_type(lambda_flat):  # Checks symbolic fallback.
+            return {  # Builds symbolic force dictionary.
+                foot_name: lambda_flat[3 * i : 3 * i + 3]  # Extracts force slice.
+                for i, foot_name in enumerate(self.robot_model.contact_frame_names)  # Iterates feet.
+            }
+
+        lambda_flat = self.validate_lambda_flat(lambda_flat)  # Validates numeric lambda vector.
+
+        return {  # Builds numeric force dictionary.
+            foot_name: lambda_flat[3 * i : 3 * i + 3]  # Extracts force slice.
+            for i, foot_name in enumerate(self.robot_model.contact_frame_names)  # Iterates feet.
+        }
+
+    def orientation_to_quaternion_xyzw(  # Converts orientation reference to quaternion.
+        self,  # Refers to current object.
+        orientation: np.ndarray,  # Receives orientation reference.
+        name: str,  # Receives variable name.
+    ) -> np.ndarray:  # Returns quaternion xyzw.
+
+        arr = np.asarray(orientation, dtype=float)  # Converts orientation to array.
+
+        if arr.shape == (4,):  # Checks quaternion case.
+            norm = np.linalg.norm(arr)  # Computes quaternion norm.
+            if norm <= 0.0:  # Checks invalid quaternion.
+                raise ValueError(f"{name} quaternion has zero norm.")  # Raises quaternion error.
+            return arr / norm  # Returns normalized quaternion.
+
+        if arr.shape == (3,):  # Checks RPY case.
+            if pin is None:  # Checks Pinocchio availability.
+                raise ImportError("Pinocchio is required to convert RPY to quaternion.")  # Raises import error.
+            R = pin.rpy.rpyToMatrix(arr)  # Converts RPY to rotation matrix.
+            return np.asarray(pin.Quaternion(R).coeffs(), dtype=float)  # Returns xyzw quaternion.
+
+        if arr.shape == (3, 3):  # Checks rotation matrix case.
+            if pin is None:  # Checks Pinocchio availability.
+                raise ImportError("Pinocchio is required to convert rotation matrix to quaternion.")  # Raises import error.
+            return np.asarray(pin.Quaternion(arr).coeffs(), dtype=float)  # Returns xyzw quaternion.
+
+        raise ValueError(f"{name} must be shape (4,), (3,), or (3,3).")  # Raises orientation-shape error.
+
+    def _validate_boundary_conditions(  # Validates boundary conditions.
         self,  # Refers to current object.
         boundary_conditions: BoundaryCondition,  # Receives boundary conditions.
     ) -> None:  # Returns nothing.
-        """
-        Check boundary condition dimensions.
-        """
 
-        boundary_conditions.x_initial = self.as_vector(  # Validates initial state.
-            boundary_conditions.x_initial,  # Passes initial state.
-            self.nx,  # Passes state dimension.
-            "x_initial",  # Passes variable name.
-        )
+        boundary_conditions.x_initial = self.as_vector(boundary_conditions.x_initial, self.nx_srbd, "x_initial")  # Validates initial state.
 
-        if boundary_conditions.x_final is not None:  # Checks optional final state.
-            boundary_conditions.x_final = self.as_vector(  # Validates final state.
-                boundary_conditions.x_final,  # Passes final state.
-                self.nx,  # Passes state dimension.
-                "x_final",  # Passes variable name.
-            )
+        if boundary_conditions.x_final is not None:  # Checks final state.
+            boundary_conditions.x_final = self.as_vector(boundary_conditions.x_final, self.nx_srbd, "x_final")  # Validates final state.
 
-        if boundary_conditions.final_position is not None:  # Checks optional final position.
-            boundary_conditions.final_position = self.as_vector(  # Validates final position.
-                boundary_conditions.final_position,  # Passes final position.
-                3,  # Passes 3D position size.
-                "final_position",  # Passes variable name.
-            )
+        if boundary_conditions.lambda_initial is not None:  # Checks initial lambda.
+            boundary_conditions.lambda_initial = self.as_vector(boundary_conditions.lambda_initial, self.n_lambda, "lambda_initial")  # Validates initial lambda.
 
-        if boundary_conditions.final_orientation is not None:  # Checks optional final orientation.
-            boundary_conditions.final_orientation = self.as_matrix(  # Validates final orientation.
-                boundary_conditions.final_orientation,  # Passes final orientation.
-                (3, 3),  # Passes rotation matrix shape.
+        if boundary_conditions.lambda_final is not None:  # Checks final lambda.
+            boundary_conditions.lambda_final = self.as_vector(boundary_conditions.lambda_final, self.n_lambda, "lambda_final")  # Validates final lambda.
+
+        for attr in ["initial_linear_velocity", "final_linear_velocity"]:  # Iterates linear velocity attributes.
+            value = getattr(boundary_conditions, attr)  # Reads attribute value.
+            if value is not None:  # Checks value exists.
+                setattr(boundary_conditions, attr, self.as_vector(value, 3, attr))  # Validates 3D velocity.
+
+        for attr in ["initial_linear_acceleration", "final_linear_acceleration"]:  # Iterates acceleration attributes.
+            value = getattr(boundary_conditions, attr)  # Reads attribute value.
+            if value is not None:  # Checks value exists.
+                setattr(boundary_conditions, attr, self.as_vector(value, 3, attr))  # Validates 3D acceleration.
+
+        for attr in ["initial_angular_velocity", "final_angular_velocity"]:  # Iterates angular velocity attributes.
+            value = getattr(boundary_conditions, attr)  # Reads attribute value.
+            if value is not None:  # Checks value exists.
+                setattr(boundary_conditions, attr, self.as_vector(value, 3, attr))  # Validates 3D angular velocity.
+
+        for attr in ["initial_twist", "final_twist"]:  # Iterates twist attributes.
+            value = getattr(boundary_conditions, attr)  # Reads attribute value.
+            if value is not None:  # Checks value exists.
+                setattr(boundary_conditions, attr, self.as_vector(value, 6, attr))  # Validates 6D twist.
+
+        if boundary_conditions.final_orientation is not None:  # Checks final orientation.
+            boundary_conditions.final_orientation = self.orientation_to_quaternion_xyzw(  # Converts orientation to quaternion.
+                boundary_conditions.final_orientation,  # Passes orientation reference.
                 "final_orientation",  # Passes variable name.
             )
 
-    def _validate_tolerances(  # Validates generic tolerances.
+    def _validate_settings(  # Validates SRB trot settings.
         self,  # Refers to current object.
-        tolerances: ConstraintTolerance,  # Receives tolerance object.
+        settings: QuadrupedSRBTrotConstraintSettings,  # Receives settings object.
     ) -> None:  # Returns nothing.
-        """
-        Check that all tolerances are positive.
-        """
 
-        values = [  # Stores tolerance values.
-            tolerances.dynamics_tolerance,  # Adds dynamics tolerance.
-            tolerances.boundary_tolerance,  # Adds boundary tolerance.
-            tolerances.path_tolerance,  # Adds path tolerance.
-            tolerances.task_tolerance,  # Adds task tolerance.
-        ]
+        if settings.friction_coefficient <= 0.0:  # Checks friction coefficient.
+            raise ValueError("friction_coefficient must be positive.")  # Raises friction error.
 
-        if any(value <= 0.0 for value in values):  # Checks positivity.
-            raise ValueError("All constraint tolerances must be positive.")  # Raises invalid tolerance error.
+        if settings.com_height_min >= settings.com_height_max:  # Checks COM height range.
+            raise ValueError("com_height_min must be smaller than com_height_max.")  # Raises height-bound error.
 
-    def validate_state(  # Validates one state vector.
+        if settings.max_reach <= 0.0:  # Checks reach radius.
+            raise ValueError("max_reach must be positive.")  # Raises reach error.
+
+        if settings.max_vertical_force <= 0.0:  # Checks vertical force limit.
+            raise ValueError("max_vertical_force must be positive.")  # Raises force-limit error.
+
+    def _validate_tolerances(  # Validates SRB trot tolerances.
         self,  # Refers to current object.
-        x: ArrayLike,  # Receives state vector.
-    ) -> np.ndarray:  # Returns validated state.
-        """
-        Validate one state vector.
-        """
+        tolerances: QuadrupedSRBTrotConstraintTolerances,  # Receives tolerances.
+    ) -> None:  # Returns nothing.
 
-        return self.as_vector(x, self.nx, "x")  # Returns validated state vector.
-
-    def validate_control(  # Validates one control vector.
-        self,  # Refers to current object.
-        u: ArrayLike,  # Receives control vector.
-    ) -> np.ndarray:  # Returns validated control.
-        """
-        Validate one control vector.
-        """
-
-        return self.as_vector(u, self.nu, "u")  # Returns validated control vector.
-
-    def validate_state_control_trajectory(  # Validates state and control trajectory arrays.
-        self,  # Refers to current object.
-        X: ArrayLike,  # Receives state trajectory.
-        U: ArrayLike,  # Receives control trajectory.
-    ) -> Tuple[np.ndarray, np.ndarray]:  # Returns validated X and U.
-        """
-        Validate trajectory arrays.
-
-        X must have shape:
-            (N + 1, nx)
-
-        U must have shape:
-            (N, nu)
-        """
-
-        X = np.asarray(X, dtype=float)  # Converts X to NumPy array.
-
-        U = np.asarray(U, dtype=float)  # Converts U to NumPy array.
-
-        if X.ndim != 2 or X.shape[1] != self.nx:  # Checks X shape.
-            raise ValueError(  # Raises X shape error.
-                f"X must have shape (N+1, {self.nx}), "
-                f"but got {X.shape}."
-            )
-
-        if U.ndim != 2 or U.shape[1] != self.nu:  # Checks U shape.
-            raise ValueError(  # Raises U shape error.
-                f"U must have shape (N, {self.nu}), "
-                f"but got {U.shape}."
-            )
-
-        if X.shape[0] != U.shape[0] + 1:  # Checks trajectory length consistency.
-            raise ValueError(  # Raises consistency error.
-                "X must contain exactly one more node than U. "
-                "Expected X.shape[0] == U.shape[0] + 1."
-            )
-
-        if not np.all(np.isfinite(X)):  # Checks X finite values.
-            raise ValueError("X contains NaN or infinity.")  # Raises numeric error.
-
-        if not np.all(np.isfinite(U)):  # Checks U finite values.
-            raise ValueError("U contains NaN or infinity.")  # Raises numeric error.
-
-        return X, U  # Returns validated trajectories.
+        for name, value in tolerances.__dict__.items():  # Iterates tolerance values.
+            if value <= 0.0:  # Checks positivity.
+                raise ValueError(f"{name} must be positive.")  # Raises tolerance error.
 
 
-class DynamicsConstraints(ConstraintSetBase):  # Defines dynamics-constraint residual class.
+class QuadrupedSRBTrotPathConstraints(ConstraintSetBase):  # Defines SRB trot path constraints.
     """
-    Dynamics constraints.
+    Implements path constraints for SRB trotting.
 
-    Integration is now handled in transcription_strategy.py.
-    This class only keeps dynamics residual helpers if a predicted next state
-    is supplied by the transcription layer.
+    Path constraints are enforced at trajectory nodes or intervals:
+        SRB dynamics residuals,
+        COM height bounds,
+        foot reachability,
+        contact phase force constraints,
+        friction cone constraints,
+        vertical GRF limits.
     """
 
-    def dynamics_defect(  # Computes dynamics defect from already integrated prediction.
+    def srbd_dynamics_residual_at_node(  # Evaluates continuous SRB dynamics residual.
         self,  # Refers to current object.
-        x_next: ArrayLike,  # Receives decision-variable next state.
-        predicted_next: ArrayLike,  # Receives integrated next state from transcription.
-    ) -> np.ndarray:  # Returns defect vector.
-        """
-        Compute multiple-shooting dynamics defect.
+        x: Any,  # Receives SRB state at node k.
+        xdot: Any,  # Receives SRB state derivative at node k.
+        lambda_flat: Any,  # Receives flat contact force at node k.
+        foot_positions: dict[str, Any],  # Receives fixed foothold positions at node k.
+    ):  # Returns 6D force/moment residual.
 
-        defect = x_next - predicted_next
+        lambda_dict = self.lambda_to_dict(lambda_flat)  # Converts lambda vector to dictionary.
 
-        For a valid trajectory, this should be zero.
-        """
-
-        x_next = self.validate_state(x_next)  # Validates next state.
-
-        predicted_next = self.validate_state(predicted_next)  # Validates predicted next state.
-
-        return x_next - predicted_next  # Returns dynamics defect.
-
-    def dynamics_constraints_from_predictions(  # Computes defects from predicted next-state trajectory.
-        self,  # Refers to current object.
-        X: ArrayLike,  # Receives decision state trajectory.
-        X_predicted_next: ArrayLike,  # Receives predicted next states.
-    ) -> np.ndarray:  # Returns stacked dynamics defects.
-        """
-        Stack dynamics defects using predictions from transcription_strategy.py.
-        """
-
-        X = np.asarray(X, dtype=float)  # Converts X to array.
-
-        X_predicted_next = np.asarray(X_predicted_next, dtype=float)  # Converts predicted states to array.
-
-        if X.ndim != 2 or X.shape[1] != self.nx:  # Checks X shape.
-            raise ValueError(f"X must have shape (N+1, {self.nx}).")  # Raises shape error.
-
-        if X_predicted_next.ndim != 2 or X_predicted_next.shape[1] != self.nx:  # Checks predicted shape.
-            raise ValueError(f"X_predicted_next must have shape (N, {self.nx}).")  # Raises shape error.
-
-        if X.shape[0] != X_predicted_next.shape[0] + 1:  # Checks length consistency.
-            raise ValueError("X must have one more node than X_predicted_next.")  # Raises length error.
-
-        defects = []  # Initializes defects list.
-
-        for k in range(X_predicted_next.shape[0]):  # Iterates over intervals.
-            defects.append(  # Adds one dynamics defect.
-                self.dynamics_defect(  # Computes defect.
-                    x_next=X[k + 1],  # Passes decision next state.
-                    predicted_next=X_predicted_next[k],  # Passes predicted next state.
-                )
-            )
-
-        return np.concatenate(defects)  # Returns flat defect vector.
-
-
-class PathConstraints(DynamicsConstraints):  # Defines path-constraint class.
-    """
-    Path constraints.
-
-    Path constraints are enforced along the trajectory, not only at the
-    beginning or end. Examples:
-    - joint limits
-    - velocity limits
-    - torque limits
-    """
-
-    def state_limit_residual(  # Computes state-limit inequality residual.
-        self,  # Refers to current object.
-        x: ArrayLike,  # Receives state.
-    ) -> np.ndarray:  # Returns residual vector.
-        """
-        Return inequality residuals for state limits.
-
-        Format is compatible with SciPy SLSQP inequality convention:
-
-            residual >= 0
-
-        For limits:
-            lower <= value <= upper
-
-        residuals are:
-            value - lower >= 0
-            upper - value >= 0
-        """
-
-        x = self.validate_state(x)  # Validates state.
-
-        q, v = self.split_state(x)  # Splits state into q and v.
-
-        q_min, q_max = self.robot_model.position_limits()  # Gets position limits from pinocchio_kin_dyn.py.
-
-        v_min, v_max = self.robot_model.velocity_limits()  # Gets velocity limits from pinocchio_kin_dyn.py.
-
-        return np.concatenate(  # Returns stacked residuals.
-            [
-                q - q_min,  # Residual for lower q limit.
-                q_max - q,  # Residual for upper q limit.
-                v - v_min,  # Residual for lower v limit.
-                v_max - v,  # Residual for upper v limit.
-            ]
+        return self.robot_model.srbd_dynamics_residual(  # Calls SRB residual from pinocchio_kin_dyn.py.
+            x=x,  # Passes SRB state.
+            xdot=xdot,  # Passes SRB derivative.
+            lambda_dict=lambda_dict,  # Passes contact forces.
+            foot_positions=foot_positions,  # Passes fixed foothold parameters.
         )
 
-    def control_limit_residual(  # Computes control-limit inequality residual.
+    def com_height_residuals(  # Computes COM height inequality residuals.
         self,  # Refers to current object.
-        u: ArrayLike,  # Receives control.
-    ) -> np.ndarray:  # Returns residual vector.
-        """
-        Return inequality residuals for torque/input limits.
+        x: Any,  # Receives SRB state.
+    ):  # Returns residuals >= 0 when valid.
 
-        residual >= 0 means the control is inside limits.
-        """
+        c, _, _, _ = self.split_srbd_state(x)  # Extracts COM position.
 
-        u = self.validate_control(u)  # Validates control.
+        lower_residual = c[2] - self.settings.com_height_min  # Enforces c_z >= min height.
+        upper_residual = self.settings.com_height_max - c[2]  # Enforces c_z <= max height.
 
-        u_min, u_max = self.robot_model.torque_limits()  # Gets torque/control limits from pinocchio_kin_dyn.py.
+        if self.is_casadi_type(lower_residual):  # Checks symbolic residual.
+            return ca.vertcat(lower_residual, upper_residual)  # Returns symbolic residual vector.
 
-        return np.concatenate(  # Returns stacked residuals.
-            [
-                u - u_min,  # Residual for lower control limit.
-                u_max - u,  # Residual for upper control limit.
-            ]
-        )
+        return np.array([lower_residual, upper_residual], dtype=float)  # Returns numeric residual vector.
 
-    def path_constraints(  # Computes full path constraints over trajectory.
+    def foot_reachability_residuals(  # Computes foot reachability residuals.
         self,  # Refers to current object.
-        X: ArrayLike,  # Receives state trajectory.
-        U: ArrayLike,  # Receives control trajectory.
-    ) -> np.ndarray:  # Returns residual vector.
-        """
-        Return all path inequality constraints.
+        x: Any,  # Receives SRB state.
+        foot_positions: dict[str, Any],  # Receives fixed footholds at node k.
+        stance_feet: Sequence[str],  # Receives stance feet at node k.
+    ):  # Returns residuals >= 0 when valid.
 
-        This stacks state-limit and control-limit residuals over time.
-        """
-
-        X, U = self.validate_state_control_trajectory(X, U)  # Validates trajectories.
+        c, _, _, _ = self.split_srbd_state(x)  # Extracts COM position.
 
         residuals = []  # Initializes residual list.
 
-        for k in range(X.shape[0]):  # Iterates through state nodes.
-            residuals.append(self.state_limit_residual(X[k]))  # Adds state-limit residual.
+        for foot_name in stance_feet:  # Iterates stance feet.
+            p = foot_positions[foot_name]  # Reads fixed foothold position.
+            delta_xyz = c - p  # Computes TRUE 3D COM-to-foot vector.
 
-        for k in range(U.shape[0]):  # Iterates through control nodes.
-            residuals.append(self.control_limit_residual(U[k]))  # Adds control-limit residual.
+            if self.is_casadi_type(delta_xyz):  # Checks symbolic case.
+                reach_sq = ca.dot(delta_xyz, delta_xyz)  # Computes symbolic squared 3D reach.
+                residuals.append(self.settings.max_reach**2 - reach_sq)  # Adds squared reach residual.
+            else:  # Handles numeric case.
+                reach_sq = float(delta_xyz @ delta_xyz)  # Computes numeric squared 3D reach.
+                residuals.append(self.settings.max_reach**2 - reach_sq)  # Adds squared reach residual.
 
-        return np.concatenate(residuals)  # Returns stacked residuals.
+        return self._concat(residuals)  # Returns stacked residuals.
 
+    def fixed_foothold_ground_residuals(  # Checks fixed footholds lie on the ground.
+        self,  # Refers to current object.
+        foot_positions: dict[str, Any],  # Receives fixed foothold positions.
+    ):  # Returns residuals equal zero when valid.
 
-class BoundaryConstraints(PathConstraints):  # Defines boundary-constraint class.
+        residuals = []  # Initializes residual list.
+
+        for foot_name in self.robot_model.contact_frame_names:  # Iterates all feet.
+            p = foot_positions[foot_name]  # Reads fixed foothold.
+            residuals.append(p[2] - self.settings.ground_height)  # Adds z-ground residual.
+
+        return self._concat(residuals)  # Returns stacked residuals.
+
+    def contact_phase_force_equalities(  # Computes contact phase equality constraints.
+        self,  # Refers to current object.
+        lambda_flat: Any,  # Receives flat contact force.
+        k: int,  # Receives node index.
+    ):  # Returns equality residuals.
+
+        lambda_dict = self.lambda_to_dict(lambda_flat)  # Converts lambda vector to dictionary.
+
+        residuals = []  # Initializes residual list.
+
+        for foot_name in self.robot_model.contact_frame_names:  # Iterates contact feet.
+            in_contact = self.settings.contact_schedule.is_in_contact(foot_name, k)  # Checks contact schedule.
+
+            if not in_contact:  # Checks swing foot.
+                residuals.append(lambda_dict[foot_name])  # Enforces swing-foot force = 0.
+
+        return self._concat(residuals)  # Returns equality residuals.
+
+    def linear_friction_cone_residuals(  # Computes linearized friction cone residuals.
+        self,  # Refers to current object.
+        force: Any,  # Receives 3D force [fx, fy, fz].
+    ):  # Returns residuals >= 0 when valid.
+
+        fx = force[0]  # Extracts x force.
+        fy = force[1]  # Extracts y force.
+        fz = force[2]  # Extracts z force.
+
+        mu = self.settings.friction_coefficient  # Reads friction coefficient.
+
+        residuals = [  # Builds friction residuals.
+            mu * fz - fx,  # Enforces fx <= mu fz.
+            mu * fz + fx,  # Enforces -fx <= mu fz.
+            mu * fz - fy,  # Enforces fy <= mu fz.
+            mu * fz + fy,  # Enforces -fy <= mu fz.
+            fz,  # Enforces fz >= 0.
+        ]
+
+        return self._concat(residuals)  # Returns residual vector.
+
+    def contact_force_inequalities(  # Computes contact force inequality constraints.
+        self,  # Refers to current object.
+        lambda_flat: Any,  # Receives flat contact force.
+        k: int,  # Receives node index.
+    ) -> Any:  # Returns residuals >= 0 when valid.
+
+        lambda_dict = self.lambda_to_dict(lambda_flat)  # Converts lambda vector to dictionary.
+        residuals = []  # Initializes residual list.
+
+        for foot_name in self.robot_model.contact_frame_names:  # Iterates feet.
+            force = lambda_dict[foot_name]  # Reads foot force vector [fx, fy, fz].
+            in_contact = self.settings.contact_schedule.is_in_contact(foot_name, k)  # Checks stance/swing.
+
+            if in_contact:  # Handles active stance foot constraints.
+                # 1. Maps your "max_friction_violation" & "max_negative_normal_force" check
+                residuals.append(self.linear_friction_cone_residuals(force))  # Adds friction cone (fx, fy vs mu*fz).
+                
+                # 2. Maps upper thrust limit
+                residuals.append(self.settings.max_vertical_force - force[2])  # Adds upper vertical force residual.
+
+        return self._concat(residuals)  # Returns stacked inequality residuals.
+
+    def lambda_bounds(  # Returns box bounds for one lambda vector.
+        self,  # Refers to current object.
+    ) -> tuple[np.ndarray, np.ndarray]:  # Returns lower and upper lambda bounds.
+
+        lower = -np.inf * np.ones(self.n_lambda)  # Initializes lower bounds.
+        upper = np.inf * np.ones(self.n_lambda)  # Initializes upper bounds.
+
+        return lower, upper  # Returns lambda bounds.
+
+    def srbd_state_bounds(  # Returns broad SRB state bounds.
+        self,  # Refers to current object.
+    ) -> tuple[np.ndarray, np.ndarray]:  # Returns lower and upper state bounds.
+
+        lower = -np.inf * np.ones(self.nx_srbd)  # Initializes lower SRB state bounds.
+        upper = np.inf * np.ones(self.nx_srbd)  # Initializes upper SRB state bounds.
+
+        lower[2] = self.settings.com_height_min  # Applies COM height lower bound.
+        upper[2] = self.settings.com_height_max  # Applies COM height upper bound.
+
+        return lower, upper  # Returns SRB state bounds.
+
+    def path_constraints_at_node(  # Computes all node-level path constraints.
+        self,  # Refers to current object.
+        x: Any,  # Receives SRB state.
+        lambda_flat: Any,  # Receives flat contact force.
+        foot_positions: dict[str, Any],  # Receives fixed footholds.
+        k: int,  # Receives node index.
+    ) -> dict[str, Any]:  # Returns equality and inequality residuals.
+
+        # Determine active stance feet from schedule at node k
+        stance_feet = [
+            foot_name for foot_name in self.robot_model.contact_frame_names
+            if self.settings.contact_schedule.is_in_contact(foot_name, k)
+        ]
+
+        # Collect all equality constraints (Forces swing foot forces to exactly 0)
+        equalities = [
+            self.contact_phase_force_equalities(lambda_flat, k)
+        ]
+
+        # Collect all inequality constraints (Friction cone, normal force limits, com height, reachability)
+        inequalities = [
+            self.com_height_residuals(x),
+            self.foot_reachability_residuals(x, foot_positions, stance_feet),
+            self.contact_force_inequalities(lambda_flat, k)  # Calls the force bounds above.
+        ]
+
+        return {
+            "g": self._concat([eq for eq in equalities if eq.size > 0]),  # Enforced as g(x, u) == 0.
+            "h": self._concat([ineq for ineq in inequalities if ineq.size > 0])  # Enforced as h(x, u) >= 0.
+        }
+
+class QuadrupedSRBTrotBoundaryConstraints(QuadrupedSRBTrotPathConstraints):  # Defines SRB boundary and continuity constraints.
     """
-    Boundary constraints.
+    Implements boundary constraints for SRB trotting.
 
-    These constrain:
-    - initial state
-    - final full state
-    - final end-effector position
-    - final end-effector orientation
+    Boundary constraints include:
+        initial state,
+        final state,
+        final orientation,
+        initial/final velocity,
+        initial/final acceleration,
+        initial/final twist,
+        contact-force endpoint constraints,
+        continuity defects between shooting nodes.
     """
 
     def initial_state_residual(  # Computes initial-state residual.
         self,  # Refers to current object.
-        x0: ArrayLike,  # Receives initial state decision.
-    ) -> np.ndarray:  # Returns residual vector.
-        """
-        Enforce fixed initial state.
+        x0: Any,  # Receives initial state decision.
+    ):  # Returns equality residual.
 
-            residual = x0 - x_initial
-
-        For equality constraints, the solver tries to make residual = 0.
-        """
-
-        x0 = self.validate_state(x0)  # Validates initial state.
-
-        return x0 - self.boundary_conditions.x_initial  # Returns initial-state residual.
+        return x0 - self.boundary_conditions.x_initial  # Enforces x0 = x_initial.
 
     def final_state_residual(  # Computes final-state residual.
         self,  # Refers to current object.
-        xT: ArrayLike,  # Receives final state decision.
-    ) -> np.ndarray:  # Returns residual vector.
-        """
-        Enforce optional fixed final full state.
+        xT: Any,  # Receives final state decision.
+    ):  # Returns equality residual.
 
-        If x_final is not given, returns an empty vector.
-        """
-
-        xT = self.validate_state(xT)  # Validates final state.
-
-        if self.boundary_conditions.x_final is None:  # Checks whether final state target exists.
+        if self.boundary_conditions.x_final is None:  # Checks missing final state target.
             return np.array([], dtype=float)  # Returns empty residual.
 
-        return xT - self.boundary_conditions.x_final  # Returns final-state residual.
+        return xT - self.boundary_conditions.x_final  # Enforces xT = x_final.
 
-    def final_position_residual(  # Computes final end-effector position residual.
+    def initial_lambda_residual(  # Computes initial contact-force residual.
         self,  # Refers to current object.
-        xT: ArrayLike,  # Receives final state.
-    ) -> np.ndarray:  # Returns residual vector.
-        """
-        Enforce optional final end-effector position.
+        lambda0: Any,  # Receives initial flat lambda.
+    ):  # Returns equality residual.
 
-        Uses robot_model.end_effector_position(q), inherited from RobotKinematics.
-        """
-
-        xT = self.validate_state(xT)  # Validates final state.
-
-        if self.boundary_conditions.final_position is None:  # Checks whether final position target exists.
+        if self.boundary_conditions.lambda_initial is None:  # Checks missing initial lambda target.
             return np.array([], dtype=float)  # Returns empty residual.
 
-        qT, _ = self.split_state(xT)  # Splits final state.
+        return lambda0 - self.boundary_conditions.lambda_initial  # Enforces initial lambda.
 
-        try:  # Tries end-effector position computation.
-            ee_position = self.robot_model.end_effector_position(qT)  # Computes final end-effector position from pinocchio_kin_dyn.py.
-        except Exception as exc:  # Catches kinematics errors.
-            raise RuntimeError(  # Raises clearer error.
-                "Final end-effector position constraint failed."
-            ) from exc
-
-        return ee_position - self.boundary_conditions.final_position  # Returns position residual.
-
-    def final_orientation_residual(  # Computes final end-effector orientation residual.
+    def final_lambda_residual(  # Computes final contact-force residual.
         self,  # Refers to current object.
-        xT: ArrayLike,  # Receives final state.
-    ) -> np.ndarray:  # Returns residual vector.
-        """
-        Enforce optional final end-effector orientation.
+        lambdaT: Any,  # Receives final flat lambda.
+    ):  # Returns equality residual.
 
-        The residual is a 3D rotation-vector error:
-
-            log3(R_desiredᵀ R_current)
-
-        This is better than subtracting rotation matrices directly.
-        """
-
-        xT = self.validate_state(xT)  # Validates final state.
-
-        if self.boundary_conditions.final_orientation is None:  # Checks whether final orientation target exists.
+        if self.boundary_conditions.lambda_final is None:  # Checks missing final lambda target.
             return np.array([], dtype=float)  # Returns empty residual.
 
-        try:  # Tries importing Pinocchio.
-            import pinocchio as pin  # Imports Pinocchio for log3.
-        except ImportError as exc:  # Catches missing Pinocchio.
-            raise ImportError(  # Raises clearer import error.
-                "Pinocchio is needed for final orientation constraints."
-            ) from exc
+        return lambdaT - self.boundary_conditions.lambda_final  # Enforces final lambda.
 
-        qT, _ = self.split_state(xT)  # Splits final state.
+    def final_orientation_residual(  # Computes final base orientation residual.
+        self,  # Refers to current object.
+        xT: Any,  # Receives final SRB state.
+    ):  # Returns equality residual.
 
-        try:  # Tries orientation residual computation.
-            R_current = self.robot_model.end_effector_rotation(qT)  # Computes current final orientation from pinocchio_kin_dyn.py.
+        if self.boundary_conditions.final_orientation is None:  # Checks missing final orientation.
+            return np.array([], dtype=float)  # Returns empty residual.
 
-            R_desired = self.boundary_conditions.final_orientation  # Reads desired final orientation.
+        _, _, qbase, _ = self.split_srbd_state(xT)  # Extracts terminal base quaternion.
 
-            R_error = R_desired.T @ R_current  # Computes relative rotation error.
+        return qbase - self.boundary_conditions.final_orientation  # Enforces final quaternion.
 
-            orientation_error = pin.log3(R_error)  # Converts rotation error into 3D vector.
-        except Exception as exc:  # Catches orientation errors.
-            raise RuntimeError(  # Raises clearer error.
-                "Final end-effector orientation constraint failed."
-            ) from exc
+    def velocity_boundary_residuals(  # Computes initial/final velocity residuals.
+        self,  # Refers to current object.
+        x0: Any,  # Receives initial state.
+        xT: Any,  # Receives final state.
+    ):  # Returns equality residuals.
 
-        return np.asarray(orientation_error, dtype=float)  # Returns orientation residual.
+        _, v0, _, w0 = self.split_srbd_state(x0)  # Extracts initial velocities.
+        _, vT, _, wT = self.split_srbd_state(xT)  # Extracts final velocities.
+
+        residuals = []  # Initializes residual list.
+
+        if self.boundary_conditions.initial_linear_velocity is not None:  # Checks initial linear velocity target.
+            residuals.append(v0 - self.boundary_conditions.initial_linear_velocity)  # Adds initial velocity residual.
+
+        if self.boundary_conditions.final_linear_velocity is not None:  # Checks final linear velocity target.
+            residuals.append(vT - self.boundary_conditions.final_linear_velocity)  # Adds final velocity residual.
+
+        if self.boundary_conditions.initial_angular_velocity is not None:  # Checks initial angular velocity target.
+            residuals.append(w0 - self.boundary_conditions.initial_angular_velocity)  # Adds initial omega residual.
+
+        if self.boundary_conditions.final_angular_velocity is not None:  # Checks final angular velocity target.
+            residuals.append(wT - self.boundary_conditions.final_angular_velocity)  # Adds final omega residual.
+
+        if self.boundary_conditions.initial_twist is not None:  # Checks initial twist target.
+            residuals.append(self._concat([v0, w0]) - self.boundary_conditions.initial_twist)  # Adds initial twist residual.
+
+        if self.boundary_conditions.final_twist is not None:  # Checks final twist target.
+            residuals.append(self._concat([vT, wT]) - self.boundary_conditions.final_twist)  # Adds final twist residual.
+
+        return self._concat(residuals)  # Returns stacked velocity residuals.
+
+    def acceleration_boundary_residuals(  # Computes initial/final acceleration residuals.
+        self,  # Refers to current object.
+        xdot0: Optional[Any],  # Receives initial SRB derivative.
+        xdotT: Optional[Any],  # Receives final SRB derivative.
+    ):  # Returns equality residuals.
+
+        residuals = []  # Initializes residual list.
+
+        if self.boundary_conditions.initial_linear_acceleration is not None:  # Checks initial acceleration target.
+            if xdot0 is None:  # Checks missing derivative.
+                raise ValueError("xdot0 is required for initial_linear_acceleration constraint.")  # Raises missing derivative error.
+            residuals.append(xdot0[3:6] - self.boundary_conditions.initial_linear_acceleration)  # Adds initial acceleration residual.
+
+        if self.boundary_conditions.final_linear_acceleration is not None:  # Checks final acceleration target.
+            if xdotT is None:  # Checks missing derivative.
+                raise ValueError("xdotT is required for final_linear_acceleration constraint.")  # Raises missing derivative error.
+            residuals.append(xdotT[3:6] - self.boundary_conditions.final_linear_acceleration)  # Adds final acceleration residual.
+
+        return self._concat(residuals)  # Returns stacked acceleration residuals.
+
+    def dynamics_defect_from_prediction(  # Computes one multiple-shooting continuity defect.
+        self,  # Refers to current object.
+        x_next: Any,  # Receives decision next state.
+        predicted_next: Any,  # Receives state predicted by transcription integration.
+    ):  # Returns equality residual.
+
+        """
+        Computes the interval continuity residual.
+
+        This is not itself an integrator.
+
+        The transcription layer first computes:
+
+            predicted_next = integrate(x_k, lambda_k, dt)
+
+        This function only returns:
+
+            defect = x_{k+1} - predicted_next
+
+        A valid trajectory makes this defect equal zero.
+        """
+
+        return x_next - predicted_next  # Returns continuity defect.
+
+    def dynamics_constraints_from_predictions(  # Computes all multiple-shooting continuity defects.
+        self,  # Refers to current object.
+        X: Sequence[Any],  # Receives decision state trajectory.
+        X_predicted_next: Sequence[Any],  # Receives integrated next-state predictions.
+    ):  # Returns equality residual vector.
+
+        defects = []  # Initializes defect list.
+
+        for k in range(len(X_predicted_next)):  # Iterates intervals.
+            defects.append(  # Adds interval defect.
+                self.dynamics_defect_from_prediction(  # Computes defect.
+                    x_next=X[k + 1],  # Passes next decision state.
+                    predicted_next=X_predicted_next[k],  # Passes integrated prediction.
+                )
+            )
+
+        return self._concat(defects)  # Returns stacked continuity defects.
 
     def boundary_constraints(  # Computes all boundary constraints.
         self,  # Refers to current object.
-        x0: ArrayLike,  # Receives initial state.
-        xT: ArrayLike,  # Receives final state.
-    ) -> np.ndarray:  # Returns residual vector.
-        """
-        Stack all boundary equality constraints.
+        x0: Any,  # Receives initial state.
+        xT: Any,  # Receives final state.
+        lambda0: Optional[Any] = None,  # Receives optional initial lambda.
+        lambdaT: Optional[Any] = None,  # Receives optional final lambda.
+        xdot0: Optional[Any] = None,  # Receives optional initial derivative.
+        xdotT: Optional[Any] = None,  # Receives optional final derivative.
+    ):  # Returns equality residual vector.
 
-        Equality constraints should become zero.
-        """
+        residuals = [  # Creates boundary residual list.
+            self.initial_state_residual(x0),  # Adds initial state residual.
+            self.final_state_residual(xT),  # Adds final state residual.
+            self.final_orientation_residual(xT),  # Adds final orientation residual.
+            self.velocity_boundary_residuals(x0, xT),  # Adds velocity/twist residuals.
+            self.acceleration_boundary_residuals(xdot0, xdotT),  # Adds acceleration residuals.
+        ]
 
-        return np.concatenate(  # Stacks boundary residuals.
-            [
-                self.initial_state_residual(x0),  # Adds initial-state residual.
-                self.final_state_residual(xT),  # Adds final-state residual.
-                self.final_position_residual(xT),  # Adds final-position residual.
-                self.final_orientation_residual(xT),  # Adds final-orientation residual.
-            ]
-        )
+        if lambda0 is not None:  # Checks initial lambda provided.
+            residuals.append(self.initial_lambda_residual(lambda0))  # Adds initial lambda residual.
+
+        if lambdaT is not None:  # Checks final lambda provided.
+            residuals.append(self.final_lambda_residual(lambdaT))  # Adds final lambda residual.
+
+        return self._concat(residuals)  # Returns stacked boundary residuals.
 
 
-class VariableBounds(BoundaryConstraints):  # Defines variable-bound class.
+class QuadrupedSRBTrotConstraints(QuadrupedSRBTrotBoundaryConstraints):  # Defines final SRB trot constraint set.
     """
-    Variable bounds.
+    Final constraint set for centroidal SRB trotting.
 
-    These are box limits passed directly to an optimizer.
-
-    Example:
-        q_min <= q <= q_max
-        v_min <= v <= v_max
-        u_min <= u <= u_max
-    """
-
-    def state_bounds(self) -> Tuple[np.ndarray, np.ndarray]:  # Returns state bounds.
-        """
-        Return lower and upper bounds for one state x = [q, v].
-        """
-
-        q_min, q_max = self.robot_model.position_limits()  # Gets position limits from pinocchio_kin_dyn.py.
-
-        v_min, v_max = self.robot_model.velocity_limits()  # Gets velocity limits from pinocchio_kin_dyn.py.
-
-        lower = np.concatenate([q_min, v_min])  # Builds lower state bound.
-
-        upper = np.concatenate([q_max, v_max])  # Builds upper state bound.
-
-        return lower, upper  # Returns state bounds.
-
-    def control_bounds(self) -> Tuple[np.ndarray, np.ndarray]:  # Returns control bounds.
-        """
-        Return lower and upper bounds for one control u.
-        """
-
-        u_min, u_max = self.robot_model.torque_limits()  # Gets torque limits from pinocchio_kin_dyn.py.
-
-        return u_min, u_max  # Returns control bounds.
-
-    def trajectory_variable_bounds(  # Builds flattened trajectory bounds.
-        self,  # Refers to current object.
-        N: int,  # Receives number of intervals.
-    ) -> Tuple[np.ndarray, np.ndarray]:  # Returns lower and upper bound vectors.
-        """
-        Return lower and upper bounds for all trajectory variables.
-
-        For multiple shooting:
-            X_0, ..., X_N
-            U_0, ..., U_{N-1}
-
-        So the flattened decision variable is usually:
-
-            z = [X_0, X_1, ..., X_N, U_0, ..., U_{N-1}]
-        """
-
-        if not isinstance(N, int):  # Checks N type.
-            raise TypeError("N must be an integer.")  # Raises type error.
-
-        if N <= 0:  # Checks N positivity.
-            raise ValueError("N must be positive.")  # Raises value error.
-
-        x_lower, x_upper = self.state_bounds()  # Gets one-node state bounds.
-
-        u_lower, u_upper = self.control_bounds()  # Gets one-node control bounds.
-
-        lower = []  # Initializes lower-bound list.
-
-        upper = []  # Initializes upper-bound list.
-
-        for _ in range(N + 1):  # Iterates over state nodes.
-            lower.append(x_lower)  # Adds lower state bound.
-            upper.append(x_upper)  # Adds upper state bound.
-
-        for _ in range(N):  # Iterates over control nodes.
-            lower.append(u_lower)  # Adds lower control bound.
-            upper.append(u_upper)  # Adds upper control bound.
-
-        return np.concatenate(lower), np.concatenate(upper)  # Returns flattened lower and upper bounds.
-
-    def variable_bounds(  # Builds SciPy-style bounds.
-        self,  # Refers to current object.
-        N: int,  # Receives number of intervals.
-    ) -> list[Tuple[float, float]]:  # Returns list of bound tuples.
-        """
-        Return bounds in SciPy-compatible format.
-
-        SciPy expects:
-            [(lower_0, upper_0), (lower_1, upper_1), ...]
-        """
-
-        lower, upper = self.trajectory_variable_bounds(N)  # Gets lower and upper vectors.
-
-        return [(float(l), float(u)) for l, u in zip(lower, upper)]  # Returns SciPy-compatible bounds.
-
-
-class ConstraintSet(VariableBounds):  # Defines final standard constraint set.
-    """
-    Final superclass used by the OCP.
-
-    Because it inherits from VariableBounds, which inherits from
-    BoundaryConstraints, PathConstraints, DynamicsConstraints,
-    and ConstraintSetBase, it gets:
-
-    - path_constraints()
-    - boundary_constraints()
-    - variable_bounds()
-
-    Dynamics integration/defects are handled in transcription_strategy.py.
+    Combines:
+        path constraints,
+        boundary constraints,
+        continuity constraints,
+        SRB dynamics residual helpers.
     """
 
-    pass  # Keeps inherited behavior.
-
-
-class QuadrupedContactConstraintsMixin(ConstraintSet):  # Defines quadruped contact-constraint mixin.
-    """
-    Adds quadruped contact constraints.
-
-    This class inherits ConstraintSet so it can use:
-    - split_state()
-    - path_constraints()
-    - boundary_constraints()
-    - state/control bounds
-    """
-
-    def unpack_lambda(  # Converts flat lambda vector into foot-force dictionary.
-        self,  # Refers to current object.
-        lambda_flat: ArrayLike,  # Receives flat contact-force vector.
-    ) -> dict[str, np.ndarray]:  # Returns foot-name to 3D force dictionary.
-
-        lambda_flat = self.as_vector(  # Validates lambda vector.
-            lambda_flat,  # Passes lambda vector.
-            3 * self.robot_model.number_of_contacts,  # Passes expected lambda size.
-            "lambda_flat",  # Passes variable name.
-        )
-
-        lambda_dict = {}  # Initializes lambda dictionary.
-
-        for i, foot_name in enumerate(self.robot_model.contact_frame_names):  # Iterates over registered contacts.
-            lambda_dict[foot_name] = lambda_flat[3 * i : 3 * i + 3]  # Stores 3D force for this foot.
-
-        return lambda_dict  # Returns contact-force dictionary.
-
-    def contact_point_position(  # Computes contact point position.
-        self,  # Refers to current object.
-        q: ArrayLike,  # Receives robot configuration.
-        foot_name: str,  # Receives foot/contact frame name.
-    ) -> np.ndarray:  # Returns 3D position.
-
-        if hasattr(self.robot_model, "foot_tip_position"):  # Checks if true foot-tip function exists.
-            return self.robot_model.foot_tip_position(q, foot_name)  # Uses quadruped foot-tip kinematics.
-
-        return self.robot_model.foot_position(q, foot_name)  # Falls back to registered frame position.
-
-    def foot_height(  # Computes foot/contact height above ground.
-        self,  # Refers to current object.
-        q: ArrayLike,  # Receives robot configuration.
-        foot_name: str,  # Receives foot/contact frame name.
-    ) -> float:  # Returns scalar height.
-
-        p = self.contact_point_position(q, foot_name)  # Computes contact point position.
-
-        return float(p[2] - self.contact_config.ground_height)  # Returns height above ground.
-
-    def stance_foot_height_residual(  # Computes stance-foot height equality residual.
-        self,  # Refers to current object.
-        q: ArrayLike,  # Receives configuration.
-        foot_name: str,  # Receives stance foot name.
-    ) -> float:  # Returns scalar residual.
-
-        return self.foot_height(q, foot_name)  # Returns height residual, desired zero.
-
-    def stance_foot_velocity_residual(  # Computes stance-foot velocity equality residual.
-        self,  # Refers to current object.
-        q: ArrayLike,  # Receives configuration.
-        v: ArrayLike,  # Receives velocity.
-        foot_name: str,  # Receives stance foot name.
-    ) -> np.ndarray:  # Returns 3D residual.
-
-        return self.robot_model.foot_linear_velocity(  # Computes inherited foot linear velocity.
-            q=q,  # Passes configuration.
-            v=v,  # Passes velocity.
-            foot_name=foot_name,  # Passes foot name.
-        )
-
-    def swing_foot_clearance_residual(  # Computes swing-foot clearance inequality residual.
-        self,  # Refers to current object.
-        q: ArrayLike,  # Receives configuration.
-        foot_name: str,  # Receives swing foot name.
-    ) -> float:  # Returns scalar residual.
-
-        height = self.foot_height(q, foot_name)  # Computes current foot height.
-
-        return height - self.contact_config.swing_clearance  # Returns clearance residual, desired >= 0.
-
-    def swing_foot_force_residual(  # Computes swing-foot force equality residual.
-        self,  # Refers to current object.
-        lambda_dict: dict[str, np.ndarray],  # Receives contact-force dictionary.
-        foot_name: str,  # Receives swing foot name.
-    ) -> np.ndarray:  # Returns 3D force residual.
-
-        return lambda_dict.get(  # Returns force if present.
-            foot_name,  # Uses foot name as key.
-            np.zeros(3),  # Uses zero if missing.
-        )
-
-    def normal_force_residual(  # Computes normal-force inequality residual.
-        self,  # Refers to current object.
-        lambda_dict: dict[str, np.ndarray],  # Receives contact-force dictionary.
-        foot_name: str,  # Receives stance foot name.
-    ) -> float:  # Returns scalar residual.
-
-        force = lambda_dict[foot_name]  # Gets foot force.
-
-        return float(force[2])  # Returns vertical force, desired >= 0.
-
-    def linear_friction_cone_residuals(  # Computes linearized friction-cone residuals.
-        self,  # Refers to current object.
-        lambda_dict: dict[str, np.ndarray],  # Receives contact-force dictionary.
-        foot_name: str,  # Receives stance foot name.
-    ) -> np.ndarray:  # Returns inequality residual vector.
-
-        force = lambda_dict[foot_name]  # Gets foot force.
-
-        fx = force[0]  # Extracts x force.
-
-        fy = force[1]  # Extracts y force.
-
-        fz = force[2]  # Extracts z force.
-
-        mu = self.contact_config.friction_coefficient  # Reads friction coefficient.
-
-        return np.array(  # Returns linear friction residuals.
-            [
-                mu * fz - fx,  # Enforces fx <= mu fz.
-                mu * fz + fx,  # Enforces -fx <= mu fz.
-                mu * fz - fy,  # Enforces fy <= mu fz.
-                mu * fz + fy,  # Enforces -fy <= mu fz.
-                fz,  # Enforces fz >= 0.
-            ],
-            dtype=float,  # Uses float dtype.
-        )
-
-    def inverse_dynamics_contact_residual(  # Computes inverse-dynamics contact residual.
-        self,  # Refers to current object.
-        x: ArrayLike,  # Receives state.
-        qdd: ArrayLike,  # Receives acceleration.
-        u: ArrayLike,  # Receives control.
-        lambda_flat: ArrayLike,  # Receives flat contact-force vector.
-    ) -> np.ndarray:  # Returns residual vector.
-
-        q, v = self.split_state(x)  # Splits state into q and v.
-
-        lambda_dict = self.unpack_lambda(lambda_flat)  # Converts lambda vector into dictionary.
-
-        return self.robot_model.inverse_dynamics_contact_residual(  # Calls inherited robot dynamics residual.
-            q=q,  # Passes configuration.
-            v=v,  # Passes velocity.
-            qdd=qdd,  # Passes acceleration.
-            u=u,  # Passes actuator control.
-            contact_forces=lambda_dict,  # Passes contact-force dictionary.
-        )
-
-    def contact_constraints_at_node(  # Computes all contact constraints at one node.
-        self,  # Refers to current object.
-        x: ArrayLike,  # Receives state.
-        qdd: ArrayLike,  # Receives acceleration estimate.
-        u: ArrayLike,  # Receives control.
-        lambda_flat: ArrayLike,  # Receives flat contact-force vector.
-        k: int,  # Receives node index.
-    ) -> dict[str, list]:  # Returns equality and inequality residual lists.
-
-        q, v = self.split_state(x)  # Splits state into q and v.
-
-        lambda_dict = self.unpack_lambda(lambda_flat)  # Converts lambda vector into dictionary.
-
-        equality_constraints = []  # Initializes equality residual list.
-
-        inequality_constraints = []  # Initializes inequality residual list.
-
-        for foot_name in self.robot_model.contact_frame_names:  # Iterates through registered contact feet.
-            in_contact = self.contact_config.contact_schedule.is_in_contact(  # Checks contact schedule.
-                foot_name,  # Passes foot name.
-                k,  # Passes node index.
-            )
-
-            if in_contact:  # Handles stance-foot constraints.
-                equality_constraints.append(  # Adds stance height equality residual.
-                    self.stance_foot_height_residual(  # Computes stance height residual.
-                        q,  # Passes configuration.
-                        foot_name,  # Passes foot name.
-                    )
-                )
-
-                equality_constraints.extend(  # Adds stance velocity equality residual.
-                    self.stance_foot_velocity_residual(  # Computes stance foot velocity.
-                        q,  # Passes configuration.
-                        v,  # Passes velocity.
-                        foot_name,  # Passes foot name.
-                    )
-                )
-
-                inequality_constraints.extend(  # Adds friction-cone inequalities.
-                    self.linear_friction_cone_residuals(  # Computes friction residuals.
-                        lambda_dict,  # Passes force dictionary.
-                        foot_name,  # Passes foot name.
-                    )
-                )
-
-            else:  # Handles swing-foot constraints.
-                equality_constraints.extend(  # Adds zero swing-force equality residual.
-                    self.swing_foot_force_residual(  # Computes swing force residual.
-                        lambda_dict,  # Passes force dictionary.
-                        foot_name,  # Passes foot name.
-                    )
-                )
-
-                inequality_constraints.append(  # Adds swing clearance inequality residual.
-                    self.swing_foot_clearance_residual(  # Computes clearance residual.
-                        q,  # Passes configuration.
-                        foot_name,  # Passes foot name.
-                    )
-                )
-
-        equality_constraints.extend(  # Adds inverse-dynamics contact residual.
-            self.inverse_dynamics_contact_residual(  # Computes full dynamics residual.
-                x=x,  # Passes state.
-                qdd=qdd,  # Passes acceleration.
-                u=u,  # Passes control.
-                lambda_flat=lambda_flat,  # Passes contact forces.
-            )
-        )
-
-        return {  # Returns residual dictionary.
-            "eq": equality_constraints,  # Stores equality residuals.
-            "ineq": inequality_constraints,  # Stores inequality residuals.
-        }
-
-
-class QuadrupedVariableBoundsMixin(ConstraintSet):  # Defines quadruped variable-bound mixin.
-    """
-    Adds contact-force bounds.
-
-    This class inherits ConstraintSet so it can use:
-    - state_bounds()
-    - control_bounds()
-    """
-
-    def contact_force_bounds(  # Returns lambda/contact-force bounds.
-        self,  # Refers to current object.
-    ) -> tuple[np.ndarray, np.ndarray]:  # Returns lower and upper lambda bounds.
-
-        n_lambda = 3 * self.robot_model.number_of_contacts  # Computes number of lambda variables per node.
-
-        lower = -np.inf * np.ones(n_lambda)  # Sets lower lambda bounds to negative infinity.
-
-        upper = np.inf * np.ones(n_lambda)  # Sets upper lambda bounds to positive infinity.
-
-        return lower, upper  # Returns lambda bounds.
-
-    def quadruped_node_variable_bounds(  # Returns one-node quadruped bounds.
-        self,  # Refers to current object.
-    ) -> tuple[np.ndarray, np.ndarray]:  # Returns lower and upper bounds.
-
-        x_min, x_max = self.state_bounds()  # Gets state bounds.
-
-        u_min, u_max = self.control_bounds()  # Gets control bounds.
-
-        lambda_min, lambda_max = self.contact_force_bounds()  # Gets lambda bounds.
-
-        lower = np.concatenate(  # Builds lower bound vector.
-            [
-                x_min,  # Adds state lower bounds.
-                u_min,  # Adds control lower bounds.
-                lambda_min,  # Adds lambda lower bounds.
-            ]
-        )
-
-        upper = np.concatenate(  # Builds upper bound vector.
-            [
-                x_max,  # Adds state upper bounds.
-                u_max,  # Adds control upper bounds.
-                lambda_max,  # Adds lambda upper bounds.
-            ]
-        )
-
-        return lower, upper  # Returns node bounds.
-
-
-class QuadrupedConstraintSet(  # Defines final quadruped contact-aware constraint set.
-    QuadrupedContactConstraintsMixin,  # Inherits contact constraints.
-    QuadrupedVariableBoundsMixin,  # Inherits quadruped bounds.
-):
-    """
-    Final quadruped contact-aware constraint set.
-
-    It combines:
-    - generic state/control/path/boundary constraints,
-    - quadruped contact constraints,
-    - contact-force bounds.
-    """
-
-    def __init__(  # Defines constructor.
-        self,  # Refers to current object.
-        robot_model: RobotDynamics,  # Receives robot model with dynamics and kinematics.
-        cost_function: Optional[CostFunction],  # Receives optional cost function.
-        boundary_conditions: BoundaryCondition,  # Receives boundary conditions.
-        contact_config: ContactConstraintConfig,  # Receives contact settings.
-        tolerances: Optional[ConstraintTolerance] = None,  # Receives optional generic tolerances.
-        quadruped_tolerances: Optional[QuadrupedConstraintTolerance] = None,  # Receives optional quadruped tolerances.
-    ) -> None:  # Returns nothing.
-
-        super().__init__(  # Initializes inherited generic constraint set.
-            robot_model=robot_model,  # Passes robot model.
-            cost_function=cost_function,  # Passes cost function.
-            boundary_conditions=boundary_conditions,  # Passes boundary conditions.
-            tolerances=tolerances,  # Passes generic tolerances.
-        )
-
-        self.contact_config = contact_config  # Stores contact configuration.
-
-        self.quadruped_tolerances = (  # Stores quadruped-specific tolerances.
-            quadruped_tolerances  # Uses provided quadruped tolerances.
-            if quadruped_tolerances is not None  # Checks whether provided.
-            else QuadrupedConstraintTolerance()  # Uses default quadruped tolerances.
-        )
+    pass  # Keeps behavior inherited from path and boundary classes.

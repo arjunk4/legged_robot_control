@@ -52,166 +52,10 @@ class RobotLimits(HelperClass):  # Stores robot limits.
 
 
 @dataclass  # Converts this class into a dataclass.
-class ContactPoint(HelperClass):  # Stores one contact point definition.
-    name: str  # Stores the contact name, such as "FL_foot".
-    frame_name: str  # Stores the Pinocchio frame name used for the contact.
-    frame_id: int  # Stores the Pinocchio frame ID.
-
-
-@dataclass  # Converts this class into a dataclass.
 class COMReference(HelperClass):  # Stores COM reference trajectory data.
     position: np.ndarray  # Stores COM position trajectory with shape (N, 3).
     velocity: np.ndarray  # Stores COM velocity trajectory with shape (N, 3).
     acceleration: np.ndarray  # Stores COM acceleration trajectory with shape (N, 3).
-
-
-@dataclass  # Converts this class into a dataclass.
-class FootstepReference(HelperClass):  # Stores desired footstep reference data.
-    foot_positions: dict[str, np.ndarray]  # Stores desired foot locations for each foot.
-
-
-@dataclass  # Converts this class into a dataclass.
-class SwingFootReference(HelperClass):  # Stores swing-foot reference data.
-    foot_positions: dict[str, np.ndarray]  # Stores desired swing-foot trajectories for each foot.
-
-
-class ContactSchedule(HelperClass):  # Defines contact timing for quadruped locomotion.
-    """
-    Fixed trot contact schedule.
-
-    Phase 0:
-        FR + RL stance
-        FL + RR swing
-
-    Phase 1:
-        FL + RR stance
-        FR + RL swing
-    """
-
-    def __init__(  # Defines the contact-schedule constructor.
-        self,  # Refers to current object.
-        foot_names: Sequence[str],  # Receives quadruped contact frame names.
-        nodes_per_phase: int,  # Receives number of nodes per gait phase.
-    ) -> None:  # Indicates this constructor returns nothing.
-
-        self.foot_names = list(foot_names)  # Stores contact frame names as a list.
-
-        self.nodes_per_phase = int(nodes_per_phase)  # Stores nodes per phase.
-
-        if self.nodes_per_phase <= 0:  # Checks for invalid phase duration.
-            raise ValueError(  # Raises exception if invalid.
-                "nodes_per_phase must be positive."
-            )
-
-        required_feet = {  # Defines required contact frame names for the fixed trot.
-            "FR_calf",
-            "FL_calf",
-            "RR_calf",
-            "RL_calf",
-        }
-
-        if set(self.foot_names) != required_feet:  # Verifies expected contact frames.
-            raise ValueError(  # Raises exception if frames do not match.
-                "Fixed trot schedule expects "
-                "FR_calf, FL_calf, RR_calf, RL_calf."
-            )
-
-    def phase_id(  # Defines function to compute current gait phase.
-        self,  # Refers to current object.
-        k: int,  # Receives OCP node index.
-    ) -> int:  # Returns phase index.
-
-        if k < 0:  # Checks for invalid node index.
-            raise ValueError(  # Raises exception if invalid.
-                "k must be nonnegative."
-            )
-
-        return (  # Returns current gait phase.
-            k // self.nodes_per_phase  # Computes current phase block.
-        ) % 2  # Alternates between phase 0 and phase 1.
-
-    def get_stance_feet(  # Defines function to get stance feet.
-        self,  # Refers to current object.
-        k: int,  # Receives OCP node index.
-    ) -> list[str]:  # Returns stance foot names.
-
-        phase = self.phase_id(k)  # Computes current gait phase.
-
-        if phase == 0:  # Checks whether phase 0 is active.
-            return [  # Returns stance feet for phase 0.
-                "FR_calf",
-                "RL_calf",
-            ]
-
-        return [  # Returns stance feet for phase 1.
-            "FL_calf",
-            "RR_calf",
-        ]
-
-    def get_swing_feet(  # Defines function to get swing feet.
-        self,  # Refers to current object.
-        k: int,  # Receives OCP node index.
-    ) -> list[str]:  # Returns swing foot names.
-
-        phase = self.phase_id(k)  # Computes current gait phase.
-
-        if phase == 0:  # Checks whether phase 0 is active.
-            return [  # Returns swing feet for phase 0.
-                "FL_calf",
-                "RR_calf",
-            ]
-
-        return [  # Returns swing feet for phase 1.
-            "FR_calf",
-            "RL_calf",
-        ]
-
-    def is_in_contact(  # Defines contact-status checker.
-        self,  # Refers to current object.
-        foot_name: str,  # Receives foot frame name.
-        k: int,  # Receives OCP node index.
-    ) -> bool:  # Returns contact status.
-
-        return (  # Returns True if foot is in stance.
-            foot_name
-            in self.get_stance_feet(k)
-        )
-
-    def number_of_stance_feet(  # Defines stance-foot counter.
-        self,  # Refers to current object.
-        k: int,  # Receives OCP node index.
-    ) -> int:  # Returns stance foot count.
-
-        return len(  # Returns count of stance feet.
-            self.get_stance_feet(k)
-        )
-
-    def number_of_swing_feet(  # Defines swing-foot counter.
-        self,  # Refers to current object.
-        k: int,  # Receives OCP node index.
-    ) -> int:  # Returns swing foot count.
-
-        return len(  # Returns count of swing feet.
-            self.get_swing_feet(k)
-        )
-
-    def print_schedule(  # Defines schedule printer.
-        self,  # Refers to current object.
-        start_node: int,  # Receives starting node.
-        end_node: int,  # Receives ending node.
-    ) -> None:  # Indicates this method returns nothing.
-
-        for k in range(  # Iterates through requested node range.
-            start_node,
-            end_node + 1,
-        ):
-
-            print(  # Prints schedule information.
-                f"k={k} "
-                f"phase={self.phase_id(k)} "
-                f"stance={self.get_stance_feet(k)} "
-                f"swing={self.get_swing_feet(k)}"
-            )
 
 
 class RobotModelBase:  # Defines base robot model class.
@@ -534,6 +378,63 @@ class RobotModelBase:  # Defines base robot model class.
             u_max=np.abs(u_abs),  # Stores upper torque limits.
         )
 
+    def get_limits(self) -> RobotLimits:  # Returns full limit object.
+        return self.limits  # Returns limits.
+
+    def position_limits(self) -> Tuple[np.ndarray, np.ndarray]:  # Returns position limits.
+        return self.limits.q_min.copy(), self.limits.q_max.copy()  # Returns copies.
+
+    def velocity_limits(self) -> Tuple[np.ndarray, np.ndarray]:  # Returns velocity limits.
+        return self.limits.v_min.copy(), self.limits.v_max.copy()  # Returns copies.
+
+    def torque_limits(self) -> Tuple[np.ndarray, np.ndarray]:  # Returns torque limits.
+        return self.limits.u_min.copy(), self.limits.u_max.copy()  # Returns copies.
+
+    def clip_configuration(self, q: ArrayLike) -> np.ndarray:  # Clips q to limits.
+        q = self.as_vector(q, self.nq, "q")  # Validates q.
+
+        return np.clip(q, self.limits.q_min, self.limits.q_max)  # Returns clipped q.
+
+    def is_state_within_limits(self, x: ArrayLike) -> bool:  # Checks state limits.
+        q, v = self.split_state(x)  # Splits state.
+
+        return bool(  # Converts result to Python bool.
+            np.all(q >= self.limits.q_min)  # Checks lower q limit.
+            and np.all(q <= self.limits.q_max)  # Checks upper q limit.
+            and np.all(v >= self.limits.v_min)  # Checks lower v limit.
+            and np.all(v <= self.limits.v_max)  # Checks upper v limit.
+        )
+
+    def is_control_within_limits(self, u: ArrayLike) -> bool:  # Checks control limits.
+        u = self.as_vector(u, self.nu, "u")  # Validates u.
+
+        return bool(  # Converts result to Python bool.
+            np.all(u >= self.limits.u_min)  # Checks lower torque/control limit.
+            and np.all(u <= self.limits.u_max)  # Checks upper torque/control limit.
+        )
+
+    def state_limit_residual_ca(self, x):  # Builds symbolic state-limit residuals for inequality constraints.
+        if ca is None:  # Checks whether CasADi is installed.
+            raise ImportError("CasADi is not installed.")  # Raises clear error.
+
+        q, v = self.split_state_ca(x)  # Splits symbolic state.
+
+        q_min = ca.DM(self.limits.q_min)  # Converts q lower limits to CasADi DM.
+        q_max = ca.DM(self.limits.q_max)  # Converts q upper limits to CasADi DM.
+        v_min = ca.DM(self.limits.v_min)  # Converts v lower limits to CasADi DM.
+        v_max = ca.DM(self.limits.v_max)  # Converts v upper limits to CasADi DM.
+
+        return ca.vertcat(q - q_min, q_max - q, v - v_min, v_max - v)  # Returns residuals >= 0 when valid.
+
+    def control_limit_residual_ca(self, u):  # Builds symbolic control-limit residuals for inequality constraints.
+        if ca is None:  # Checks whether CasADi is installed.
+            raise ImportError("CasADi is not installed.")  # Raises clear error.
+
+        u_min = ca.DM(self.limits.u_min)  # Converts control lower limits to CasADi DM.
+        u_max = ca.DM(self.limits.u_max)  # Converts control upper limits to CasADi DM.
+
+        return ca.vertcat(u - u_min, u_max - u)  # Returns residuals >= 0 when valid.
+    
     def joint_names(self) -> list[str]:  # Returns Pinocchio joint names.
         return list(self.model.names)  # Converts model names to list.
 
@@ -554,6 +455,7 @@ class RobotModelBase:  # Defines base robot model class.
 
         for name in self.model.names:  # Iterates through Pinocchio joint names.
             print(f"  - {name}")  # Prints each joint name.
+
 
 
 class RobotKinematics(RobotModelBase):  # Defines kinematics subclass.
@@ -696,33 +598,6 @@ class RobotKinematics(RobotModelBase):  # Defines kinematics subclass.
 
         return cost  # Returns symbolic scalar cost.
 
-    def register_contact_frames(  # Registers foot frames for contact constraints.
-        self,  # Refers to current robot object.
-        contact_frame_names: Sequence[str],  # Receives names of foot/contact frames.
-    ) -> None:  # Returns nothing.
-
-        self.contact_points = {}  # Clears old contact point dictionary.
-        self.contact_frame_names = []  # Clears old contact frame-name list.
-        self.contact_frame_ids = []  # Clears old contact frame-ID list.
-
-        for frame_name in contact_frame_names:  # Iterates through requested contact frames.
-            frame_id = self._get_frame_id_if_exists(frame_name)  # Gets Pinocchio frame ID.
-
-            if frame_id is None:  # Checks whether frame was not found.
-                raise ValueError(f"Contact frame '{frame_name}' was not found in the model.")  # Raises error.
-
-            contact = ContactPoint(  # Creates contact-point object.
-                name=str(frame_name),  # Stores contact name.
-                frame_name=str(frame_name),  # Stores frame name.
-                frame_id=int(frame_id),  # Stores frame ID.
-            )
-
-            self.contact_points[str(frame_name)] = contact  # Stores contact point by name.
-            self.contact_frame_names.append(str(frame_name))  # Stores contact frame name in order.
-            self.contact_frame_ids.append(int(frame_id))  # Stores contact frame ID in order.
-
-        self.number_of_contacts = len(self.contact_frame_ids)  # Stores number of contact frames.
-
     def frame_pose(  # Computes the world pose of any frame.
         self,  # Refers to current robot object.
         q: ArrayLike,  # Receives robot configuration.
@@ -767,11 +642,11 @@ class RobotKinematics(RobotModelBase):  # Defines kinematics subclass.
         q = self.as_vector(q, self.nq, "q")  # Validates q.
         v = self.as_vector(v, self.nv, "v")  # Validates v.
 
-        pin.forwardKinematics(self.model, self.data, q, v)  # Computes placements and velocities.
+        pin.forwardKinematics(self.model, self.data, q, v)  # Updates joint placements, as per latest motion.
 
-        pin.updateFramePlacements(self.model, self.data)  # Updates frame placements.
+        pin.updateFramePlacements(self.model, self.data)  # Updates frame placements, that depend on the joint placements.
 
-        vel = pin.getFrameVelocity(  # Gets frame spatial velocity.
+        vel = pin.getFrameVelocity(  # Gets frame's spatial velocity.
             self.model,  # Passes Pinocchio model.
             self.data,  # Passes Pinocchio data.
             frame_id,  # Passes frame ID.
@@ -804,7 +679,7 @@ class RobotKinematics(RobotModelBase):  # Defines kinematics subclass.
 
         return np.asarray(J, dtype=float)  # Returns Jacobian.
 
-    def frame_velocity_derivatives(  # Computes derivatives of frame spatial velocity.
+    def frame_velocity_derivatives(  # Computes partial derivatives of frame spatial velocity.
         self,  # Refers to current robot object.
         q: ArrayLike,  # Receives robot configuration.
         v: ArrayLike,  # Receives robot velocity.
@@ -837,75 +712,6 @@ class RobotKinematics(RobotModelBase):  # Defines kinematics subclass.
         )
 
         return np.asarray(dv_dq, dtype=float), np.asarray(dv_dv, dtype=float)  # Returns derivative matrices.
-
-    def foot_position(  # Computes position of one registered foot frame.
-        self,  # Refers to current robot object.
-        q: ArrayLike,  # Receives robot configuration.
-        foot_name: str,  # Receives registered foot/contact frame name.
-    ) -> np.ndarray:  # Returns 3D foot position.
-
-        if foot_name not in self.contact_points:  # Checks whether foot was registered.
-            raise ValueError(f"Foot/contact frame '{foot_name}' is not registered.")  # Raises error.
-
-        return self.frame_position(q, foot_name)  # Returns foot frame position.
-
-    def foot_linear_velocity(  # Computes linear velocity of one registered foot.
-        self,  # Refers to current robot object.
-        q: ArrayLike,  # Receives robot configuration.
-        v: ArrayLike,  # Receives robot velocity.
-        foot_name: str,  # Receives registered foot/contact frame name.
-    ) -> np.ndarray:  # Returns 3D linear velocity.
-
-        spatial_velocity = self.frame_velocity(q, v, foot_name)  # Computes 6D spatial velocity.
-
-        return spatial_velocity[:3]  # Returns linear part.
-
-    def foot_linear_jacobian(  # Computes linear Jacobian of one registered foot.
-        self,  # Refers to current robot object.
-        q: ArrayLike,  # Receives robot configuration.
-        foot_name: str,  # Receives registered foot/contact frame name.
-    ) -> np.ndarray:  # Returns 3 x nv linear Jacobian.
-
-        J6 = self.frame_jacobian_by_name(q, foot_name)  # Computes 6 x nv frame Jacobian.
-
-        return J6[:3, :]  # Returns linear velocity rows.
-
-    def foot_linear_jacobian_time_variation(  # Computes linear Jacobian time variation of one registered foot.
-        self,  # Refers to current robot object.
-        q: ArrayLike,  # Receives robot configuration.
-        v: ArrayLike,  # Receives robot velocity.
-        foot_name: str,  # Receives registered foot/contact frame name.
-        reference_frame: pin.ReferenceFrame = pin.ReferenceFrame.LOCAL_WORLD_ALIGNED,  # Uses world-aligned Jacobian by default.
-    ) -> np.ndarray:  # Returns 3 x nv linear dJ/dt.
-
-        if foot_name not in self.contact_points:  # Checks whether foot was registered.
-            raise ValueError(f"Foot/contact frame '{foot_name}' is not registered.")  # Raises error.
-
-        frame_id = self.contact_points[foot_name].frame_id  # Gets registered foot frame ID.
-
-        q = self.as_vector(q, self.nq, "q")  # Validates q.
-        v = self.as_vector(v, self.nv, "v")  # Validates v.
-
-        dJ6 = pin.frameJacobianTimeVariation(  # Computes 6 x nv frame Jacobian time variation.
-            self.model,  # Passes Pinocchio model.
-            self.data,  # Passes Pinocchio data.
-            q,  # Passes robot configuration.
-            v,  # Passes robot velocity.
-            frame_id,  # Passes foot frame ID.
-            reference_frame,  # Passes reference frame.
-        )
-
-        return np.asarray(dJ6, dtype=float)[:3, :]  # Returns linear rows of dJ/dt.
-
-    def all_foot_positions(  # Computes positions of all registered feet.
-        self,  # Refers to current robot object.
-        q: ArrayLike,  # Receives robot configuration.
-    ) -> dict[str, np.ndarray]:  # Returns dictionary foot_name -> position.
-
-        return {  # Builds dictionary.
-            foot_name: self.foot_position(q, foot_name)  # Computes each foot position.
-            for foot_name in self.contact_frame_names  # Iterates registered feet in fixed order.
-        }
 
     def center_of_mass_position(  # Computes robot center of mass position.
         self,  # Refers to current robot object.
@@ -955,75 +761,6 @@ class RobotKinematics(RobotModelBase):  # Defines kinematics subclass.
 
         return np.asarray(Jcom, dtype=float)  # Returns COM Jacobian.
 
-    def check_foot_contact_kinematics(  # Defines a numeric checker for foot contact kinematics.
-        self,  # Refers to the current robot object.
-        q_traj: Sequence[ArrayLike],  # Receives the full configuration trajectory.
-        v_traj: Sequence[ArrayLike],  # Receives the full velocity trajectory.
-        contact_schedule: ContactSchedule,  # Receives object that tells whether each foot is in contact.
-        ground_height: float = 0.0,  # Sets the flat-ground height, usually z = 0.
-        swing_clearance: float = 0.03,  # Sets the minimum allowed swing-foot height above ground.
-    ) -> dict[str, float]:  # Returns validation metrics as a dictionary.
-
-        q_arr = np.asarray(q_traj, dtype=float)  # Converts q trajectory to a NumPy array.
-
-        v_arr = np.asarray(v_traj, dtype=float)  # Converts v trajectory to a NumPy array.
-
-        if q_arr.ndim != 2 or q_arr.shape[1] != self.nq:  # Checks that q trajectory has shape (N, nq).
-            raise ValueError(f"q_traj must have shape (N, {self.nq}).")  # Raises error for invalid q trajectory shape.
-
-        if v_arr.ndim != 2 or v_arr.shape[1] != self.nv:  # Checks that v trajectory has shape (N, nv).
-            raise ValueError(f"v_traj must have shape (N, {self.nv}).")  # Raises error for invalid v trajectory shape.
-
-        max_stance_height_error = 0.0  # Initializes largest stance-foot height error.
-
-        max_stance_velocity_norm = 0.0  # Initializes largest stance-foot velocity norm.
-
-        max_swing_clearance_violation = 0.0  # Initializes largest swing-foot clearance violation.
-
-        for k in range(q_arr.shape[0]):  # Loops over every time index in the trajectory.
-
-            for foot_name in self.contact_frame_names:  # Loops over all registered foot/contact frames.
-
-                p = self.foot_position(q_arr[k], foot_name)  # Computes the foot position at time index k.
-
-                v_foot = self.foot_linear_velocity(q_arr[k], v_arr[k], foot_name)  # Computes the foot linear velocity at time index k.
-
-                in_contact = contact_schedule.is_in_contact(foot_name, k)  # Checks whether this foot should be in stance at index k.
-
-                if in_contact:  # Handles stance-foot constraints.
-
-                    height_error = abs(float(p[2] - ground_height))  # Computes absolute stance-foot height error from ground.
-
-                    velocity_norm = float(np.linalg.norm(v_foot))  # Computes stance-foot linear velocity magnitude.
-
-                    max_stance_height_error = max(  # Updates maximum stance height error.
-                        max_stance_height_error,  # Keeps previous maximum.
-                        height_error,  # Compares with current height error.
-                    )
-
-                    max_stance_velocity_norm = max(  # Updates maximum stance velocity norm.
-                        max_stance_velocity_norm,  # Keeps previous maximum.
-                        velocity_norm,  # Compares with current velocity norm.
-                    )
-
-                else:  # Handles swing-foot constraints.
-
-                    clearance_violation = max(  # Computes how much swing foot violates clearance.
-                        0.0,  # Uses zero if there is no violation.
-                        swing_clearance - float(p[2] - ground_height),  # Positive if foot is below required clearance.
-                    )
-
-                    max_swing_clearance_violation = max(  # Updates maximum swing clearance violation.
-                        max_swing_clearance_violation,  # Keeps previous maximum.
-                        clearance_violation,  # Compares with current clearance violation.
-                    )
-
-        return {  # Returns all validation metrics.
-            "max_stance_height_error": float(max_stance_height_error),  # Returns maximum stance-foot height error.
-            "max_stance_velocity_norm": float(max_stance_velocity_norm),  # Returns maximum stance-foot velocity norm.
-            "max_swing_clearance_violation": float(max_swing_clearance_violation),  # Returns maximum swing-foot clearance violation.
-        }
-
 
 class RobotDynamics(RobotKinematics):  # Defines dynamics subclass.
     """
@@ -1033,7 +770,7 @@ class RobotDynamics(RobotKinematics):  # Defines dynamics subclass.
     mass matrix, acceleration, gravity, Coriolis/centrifugal effects.
     """
 
-    def dynamics(self, x: ArrayLike, u: ArrayLike) -> np.ndarray:  # Computes state derivative.
+    def state_derivative(self, x: ArrayLike, u: ArrayLike) -> np.ndarray: # In a way, this computes the forward dynamics of the robot
         q, v = self.split_state(x)  # Splits state into q and v.
 
         u = self.as_vector(u, self.nu, "u")  # Validates control.
@@ -1048,27 +785,6 @@ class RobotDynamics(RobotKinematics):  # Defines dynamics subclass.
             raise RuntimeError("Forward dynamics with pin.aba failed.") from exc  # Raises clearer error.
 
         return np.concatenate([v, np.asarray(qdd, dtype=float)])  # Returns xdot.
-
-    def acceleration(  # Computes generalized acceleration.
-        self,  # Refers to current robot object.
-        q: ArrayLike,  # Receives robot configuration.
-        v: ArrayLike,  # Receives robot velocity.
-        u: ArrayLike,  # Receives actuator torque/control vector.
-    ) -> np.ndarray:  # Returns generalized acceleration.
-
-        q = self.as_vector(q, self.nq, "q")  # Validates q.
-        v = self.as_vector(v, self.nv, "v")  # Validates v.
-        u = self.as_vector(u, self.nu, "u")  # Validates u.
-
-        tau = np.zeros(self.nv)  # Creates full generalized force vector.
-        tau[self.base_velocity_dofs:] = u  # Inserts actuator torques after unactuated base DOFs.
-
-        try:  # Tries forward dynamics.
-            qdd = pin.aba(self.model, self.data, q, v, tau)  # Computes qdd.
-        except Exception as exc:  # Catches acceleration errors.
-            raise RuntimeError("Acceleration computation failed.") from exc  # Raises clearer error.
-
-        return np.asarray(qdd, dtype=float)  # Returns acceleration.
 
     def mass_matrix(self, q: ArrayLike) -> np.ndarray:  # Computes mass matrix.
         q = self.as_vector(q, self.nq, "q")  # Validates q.
@@ -1153,15 +869,6 @@ class RobotDynamics(RobotKinematics):  # Defines dynamics subclass.
             np.asarray(dtau_da, dtype=float),  # Returns derivative with respect to qdd.
         )
 
-    def forward_dynamics(  # Computes forward dynamics acceleration.
-        self,  # Refers to current robot object.
-        q: ArrayLike,  # Receives robot configuration.
-        v: ArrayLike,  # Receives robot velocity.
-        u: ArrayLike,  # Receives actuator torque/control vector.
-    ) -> np.ndarray:  # Returns generalized acceleration.
-
-        return self.acceleration(q, v, u)  # Uses acceleration wrapper.
-
     def centroidal_momentum(  # Computes centroidal momentum.
         self,  # Refers to current robot object.
         q: ArrayLike,  # Receives robot configuration.
@@ -1234,22 +941,6 @@ class RobotDynamics(RobotKinematics):  # Defines dynamics subclass.
             velocity_limit=velocity_limit,  # Passes velocity limit.
         )
 
-    def set_floating_base_actuation(  # Sets control dimension for floating-base robot.
-        self,  # Refers to current robot object.
-        base_velocity_dofs: int = 6,  # Uses 6 unactuated floating-base velocity DOFs.
-    ) -> None:  # Returns nothing.
-
-        if self.nv <= base_velocity_dofs:  # Checks that robot has enough DOFs.
-            raise ValueError("Robot nv is too small for floating-base actuation.")  # Raises error.
-
-        self.nu = self.nv - int(base_velocity_dofs)  # Sets number of actuated joint torques.
-        self.base_velocity_dofs = int(base_velocity_dofs)  # Stores unactuated base velocity DOFs.
-
-        self.limits = self._build_limits(  # Rebuilds torque limits with new nu.
-            torque_limit=np.ones(self.nu) * np.max(np.abs(self.limits.u_max)),  # Uses previous max torque.
-            velocity_limit=np.maximum(np.abs(self.limits.v_max), 1e-6),  # Preserves velocity limits.
-        )
-
     def actuation_selection_matrix(self) -> np.ndarray:  # Builds matrix mapping motor torques into generalized forces.
         S = np.zeros((self.nv, self.nu))  # Creates zero matrix with one row per generalized velocity and one column per actuator.
 
@@ -1267,6 +958,564 @@ class RobotDynamics(RobotKinematics):  # Defines dynamics subclass.
 
         return S  # Returns CasADi actuation matrix.
 
+    def finite_difference_acceleration(  # Estimates acceleration trajectory from velocity trajectory.
+        self,  # Refers to current robot object.
+        v_traj: Sequence[ArrayLike],  # Receives velocity trajectory.
+        dt: float,  # Receives timestep.
+    ) -> np.ndarray:  # Returns acceleration trajectory.
+
+        v_arr = np.asarray(v_traj, dtype=float)  # Converts velocity trajectory to NumPy array.
+
+        if v_arr.ndim != 2 or v_arr.shape[1] != self.nv:  # Checks expected shape.
+            raise ValueError(f"v_traj must have shape (N, {self.nv}).")  # Raises shape error.
+
+        if dt <= 0.0:  # Checks timestep validity.
+            raise ValueError("dt must be positive.")  # Raises invalid timestep error.
+
+        qdd = np.zeros_like(v_arr)  # Allocates acceleration array.
+
+        if v_arr.shape[0] == 1:  # Handles single-sample trajectory.
+            return qdd  # Returns zero acceleration.
+
+        qdd[0] = (v_arr[1] - v_arr[0]) / dt  # Uses forward difference at first point.
+
+        qdd[-1] = (v_arr[-1] - v_arr[-2]) / dt  # Uses backward difference at last point.
+
+        if v_arr.shape[0] > 2:  # Checks whether interior points exist.
+            qdd[1:-1] = (v_arr[2:] - v_arr[:-2]) / (2.0 * dt)  # Uses central difference for interior points.
+
+        return qdd  # Returns acceleration trajectory.
+
+
+class RobotModelPinocchio(RobotDynamics):  # Defines general full Pinocchio robot class.
+    """
+    General full Pinocchio model.
+
+    This class exposes robot-agnostic model loading, kinematics,
+    dynamics, limits, contact helpers, and centroidal quantities.
+    """
+
+    pass  # Keeps final class behavior inherited from parent classes.
+
+
+@dataclass  # Converts this class into a dataclass.
+class FootstepReference(HelperClass):  # Stores desired footstep reference data.
+    def foot_position(  # Returns foothold position for one foot at one node.
+        self,  # Refers to current FootstepReference object.
+        foot_name: str,  # Receives foot name.
+        k: int,  # Receives node index.
+    ) -> np.ndarray:  # Returns foothold position.
+
+        """
+        Returns foothold position for one foot at one node.
+
+        Parameters
+        ----------
+        foot_name : str
+            Foot name.
+
+        k : int
+            Horizon node index.
+
+        Returns
+        -------
+        np.ndarray
+            Foot position [x, y, z].
+        """
+
+        if foot_name not in self.foot_positions:  # Checks foot existence.
+            raise KeyError(  # Raises missing-foot error.
+                f"Unknown foot '{foot_name}'."
+            )
+
+        trajectory = self.foot_positions[foot_name]  # Retrieves foot trajectory.
+
+        if not (0 <= k < len(trajectory)):  # Checks node bounds.
+            raise IndexError(  # Raises invalid-node error.
+                f"Node index {k} is out of range."
+            )
+
+        return np.asarray(  # Returns foothold position.
+            trajectory[k],
+            dtype=float,
+        )
+
+
+    def all_foot_positions(  # Returns foothold positions for all feet at one node.
+        self,  # Refers to current FootstepReference object.
+        k: int,  # Receives node index.
+    ) -> dict[str, np.ndarray]:  # Returns foot-position dictionary.
+
+        """
+        Returns foothold dictionary for one node.
+
+        Parameters
+        ----------
+        k : int
+            Horizon node index.
+
+        Returns
+        -------
+        dict[str, np.ndarray]
+            Mapping:
+                foot_name -> foot position.
+        """
+
+        return {  # Builds foothold dictionary.
+            foot_name: np.asarray(  # Converts foothold position.
+                trajectory[k],
+                dtype=float,
+            )
+            for foot_name, trajectory  # Iterates through feet.
+            in self.foot_positions.items()
+        }
+
+
+@dataclass  # Converts this class into a dataclass.
+class SwingFootReference(HelperClass):  # Stores swing-foot reference data.
+    foot_positions: dict[str, np.ndarray]  # Stores desired swing-foot trajectories for each foot.
+
+
+@dataclass  # Converts this class into a dataclass.
+class ContactPoint(HelperClass):  # Stores one contact point definition.
+    name: str  # Stores the contact name, such as "FL_foot".
+    frame_name: str  # Stores the Pinocchio frame name used for the contact.
+    frame_id: int  # Stores the Pinocchio frame ID.
+
+
+class QuadrupedKinematics(RobotModelPinocchio):  # Defines quadruped kinematics subclass.
+
+    def foot_position(  # Computes position of one registered foot frame.
+        self,  # Refers to current robot object.
+        q: ArrayLike,  # Receives robot configuration.
+        foot_name: str,  # Receives registered foot/contact frame name.
+    ) -> np.ndarray:  # Returns 3D foot position.
+
+        if foot_name not in self.contact_points:  # Checks whether foot was registered.
+            raise ValueError(f"Foot/contact frame '{foot_name}' is not registered.")  # Raises error.
+
+        return self.frame_position(q, foot_name)  # Returns foot frame position.
+
+    def foot_linear_velocity(  # Computes linear velocity of one registered foot.
+        self,  # Refers to current robot object.
+        q: ArrayLike,  # Receives robot configuration.
+        v: ArrayLike,  # Receives robot velocity.
+        foot_name: str,  # Receives registered foot/contact frame name.
+    ) -> np.ndarray:  # Returns 3D linear velocity.
+
+        spatial_velocity = self.frame_velocity(q, v, foot_name)  # Computes 6D spatial velocity.
+
+        return spatial_velocity[:3]  # Returns linear part.
+
+    def foot_linear_jacobian(  # Computes linear Jacobian of one registered foot.
+        self,  # Refers to current robot object.
+        q: ArrayLike,  # Receives robot configuration.
+        foot_name: str,  # Receives registered foot/contact frame name.
+    ) -> np.ndarray:  # Returns 3 x nv linear Jacobian.
+
+        J6 = self.frame_jacobian_by_name(q, foot_name)  # Computes 6 x nv frame Jacobian.
+
+        return J6[:3, :]  # Returns linear velocity rows.
+
+    def foot_linear_jacobian_time_variation(  # Computes linear Jacobian time variation of one registered foot.
+        self,  # Refers to current robot object.
+        q: ArrayLike,  # Receives robot configuration.
+        v: ArrayLike,  # Receives robot velocity.
+        foot_name: str,  # Receives registered foot/contact frame name.
+        reference_frame: pin.ReferenceFrame = pin.ReferenceFrame.LOCAL_WORLD_ALIGNED,  # Uses world-aligned Jacobian by default.
+    ) -> np.ndarray:  # Returns 3 x nv linear dJ/dt.
+
+        if foot_name not in self.contact_points:  # Checks whether foot was registered.
+            raise ValueError(f"Foot/contact frame '{foot_name}' is not registered.")  # Raises error.
+
+        frame_id = self.contact_points[foot_name].frame_id  # Gets registered foot frame ID.
+
+        q = self.as_vector(q, self.nq, "q")  # Validates q.
+        v = self.as_vector(v, self.nv, "v")  # Validates v.
+
+        dJ6 = pin.frameJacobianTimeVariation(  # Computes 6 x nv frame Jacobian time variation.
+            self.model,  # Passes Pinocchio model.
+            self.data,  # Passes Pinocchio data.
+            q,  # Passes robot configuration.
+            v,  # Passes robot velocity.
+            frame_id,  # Passes foot frame ID.
+            reference_frame,  # Passes reference frame.
+        )
+
+        return np.asarray(dJ6, dtype=float)[:3, :]  # Returns linear rows of dJ/dt.
+
+    def all_foot_positions(  # Computes positions of all registered feet.
+        self,  # Refers to current robot object.
+        q: ArrayLike,  # Receives robot configuration.
+    ) -> dict[str, np.ndarray]:  # Returns dictionary foot_name -> position.
+
+        return {  # Builds dictionary.
+            foot_name: self.foot_position(q, foot_name)  # Computes each foot position.
+            for foot_name in self.contact_frame_names  # Iterates registered feet in fixed order.
+        }
+    
+    def base_position(  # Returns floating-base world position.
+        self,  # Refers to current robot object.
+        q: ArrayLike,  # Receives configuration vector.
+    ) -> np.ndarray:  # Returns base position.
+
+        """
+        Returns floating-base world position.
+
+        Assumes Pinocchio floating-base convention:
+
+            q[0:3]
+                =
+            base translation.
+        """
+
+        q = self.as_vector(  # Validates configuration.
+            q,
+            self.nq,
+            "q",
+        )
+
+        return np.asarray(  # Returns base position.
+            q[0:3],
+            dtype=float,
+        )
+    
+    def base_orientation_matrix(  # Returns floating-base rotation matrix.
+        self,  # Refers to current robot object.
+        q: ArrayLike,  # Receives configuration vector.
+    ) -> np.ndarray:  # Returns rotation matrix.
+
+        """
+        Returns floating-base rotation matrix.
+
+        Assumes Pinocchio quaternion convention:
+
+            q[3:7]
+                =
+            [qx, qy, qz, qw]
+        """
+
+        q = self.as_vector(  # Validates configuration.
+            q,
+            self.nq,
+            "q",
+        )
+
+        quaternion = pin.Quaternion(  # Constructs Pinocchio quaternion.
+            float(q[6]),  # Uses qw.
+            float(q[3]),  # Uses qx.
+            float(q[4]),  # Uses qy.
+            float(q[5]),  # Uses qz.
+        )
+
+        return np.asarray(  # Returns rotation matrix.
+            quaternion.toRotationMatrix(),
+            dtype=float,
+        )
+    
+    def base_orientation_rpy(  # Returns floating-base roll-pitch-yaw angles.
+        self,  # Refers to current robot object.
+        q: ArrayLike,  # Receives configuration vector.
+    ) -> np.ndarray:  # Returns roll-pitch-yaw vector.
+
+        """
+        Returns floating-base roll-pitch-yaw angles.
+
+        Uses Pinocchio rotation conversion utilities.
+        """
+
+        R = self.base_orientation_matrix(  # Computes base rotation matrix.
+            q,
+        )
+
+        return np.asarray(  # Converts rotation matrix to RPY.
+            pin.rpy.matrixToRpy(R),
+            dtype=float,
+        )
+    
+    def base_linear_velocity(  # Returns floating-base linear velocity.
+        self,  # Refers to current robot object.
+        v: ArrayLike,  # Receives generalized velocity.
+    ) -> np.ndarray:  # Returns base linear velocity.
+
+        """
+        Returns floating-base linear velocity.
+
+        Assumes floating-base velocity ordering:
+
+            [vx vy vz wx wy wz ...]
+        """
+
+        v = self.as_vector(  # Validates velocity.
+            v,
+            self.nv,
+            "v",
+        )
+
+        return np.asarray(  # Returns linear velocity.
+            v[0:3],
+            dtype=float,
+        )
+    
+    def base_angular_velocity(  # Returns floating-base angular velocity.
+        self,  # Refers to current robot object.
+        v: ArrayLike,  # Receives generalized velocity.
+    ) -> np.ndarray:  # Returns angular velocity.
+
+        """
+        Returns floating-base angular velocity.
+
+        Assumes floating-base velocity ordering:
+
+            [vx vy vz wx wy wz ...]
+        """
+
+        v = self.as_vector(  # Validates velocity.
+            v,
+            self.nv,
+            "v",
+        )
+
+        return np.asarray(  # Returns angular velocity.
+            v[3:6],
+            dtype=float,
+        )
+
+class ContactSchedule(QuadrupedKinematics):  # Defines contact timing for quadruped locomotion.
+    """
+    Fixed trot contact schedule.
+
+    Phase 0:
+        FR + RL stance
+        FL + RR swing
+
+    Phase 1:
+        FL + RR stance
+        FR + RL swing
+    """
+
+    def __init__(  # Defines the contact-schedule constructor.
+        self,  # Refers to current object.
+        foot_names: Sequence[str],  # Receives quadruped contact frame names.
+        nodes_per_phase: int,  # Receives number of nodes per gait phase.
+    ) -> None:  # Indicates this constructor returns nothing.
+
+        self.foot_names = list(foot_names)  # Stores contact frame names as a list.
+
+        self.nodes_per_phase = int(nodes_per_phase)  # Stores nodes per phase.
+
+        if self.nodes_per_phase <= 0:  # Checks for invalid phase duration.
+            raise ValueError(  # Raises exception if invalid.
+                "nodes_per_phase must be positive."
+            )
+
+        required_feet = {  # Defines required contact frame names for the fixed trot.
+            "FR_calf",
+            "FL_calf",
+            "RR_calf",
+            "RL_calf",
+        }
+
+        if set(self.foot_names) != required_feet:  # Verifies expected contact frames.
+            raise ValueError(  # Raises exception if frames do not match.
+                "Fixed trot schedule expects "
+                "FR_calf, FL_calf, RR_calf, RL_calf."
+            )
+
+    def phase_id(  # Defines function to compute current gait phase.
+        self,  # Refers to current object.
+        k: int,  # Receives OCP node index.
+    ) -> int:  # Returns phase index.
+
+        if k < 0:  # Checks for invalid node index.
+            raise ValueError(  # Raises exception if invalid.
+                "k must be nonnegative."
+            )
+
+        return (  # Returns current gait phase.
+            k // self.nodes_per_phase  # Computes current phase block.
+        ) % 2  # Alternates between phase 0 and phase 1.
+
+    def get_stance_feet(  # Defines function to get stance feet.
+        self,  # Refers to current object.
+        k: int,  # Receives OCP node index.
+    ) -> list[str]:  # Returns stance foot names.
+
+        phase = self.phase_id(k)  # Computes current gait phase.
+
+        if phase == 0:  # Checks whether phase 0 is active.
+            return [  # Returns stance feet for phase 0.
+                "FR_calf",
+                "RL_calf",
+            ]
+
+        return [  # Returns stance feet for phase 1.
+            "FL_calf",
+            "RR_calf",
+        ]
+
+    def get_swing_feet(  # Defines function to get swing feet.
+        self,  # Refers to current object.
+        k: int,  # Receives OCP node index.
+    ) -> list[str]:  # Returns swing foot names.
+
+        phase = self.phase_id(k)  # Computes current gait phase.
+
+        if phase == 0:  # Checks whether phase 0 is active.
+            return [  # Returns swing feet for phase 0.
+                "FL_calf",
+                "RR_calf",
+            ]
+
+        return [  # Returns swing feet for phase 1.
+            "FR_calf",
+            "RL_calf",
+        ]
+
+    def is_in_contact(  # Defines contact-status checker.
+        self,  # Refers to current object.
+        foot_name: str,  # Receives foot frame name.
+        k: int,  # Receives OCP node index.
+    ) -> bool:  # Returns contact status.
+
+        return (  # Returns True if foot is in stance.
+            foot_name
+            in self.get_stance_feet(k)
+        )
+
+    def number_of_stance_feet(  # Defines stance-foot counter.
+        self,  # Refers to current object.
+        k: int,  # Receives OCP node index.
+    ) -> int:  # Returns stance foot count.
+
+        return len(  # Returns count of stance feet.
+            self.get_stance_feet(k)
+        )
+
+    def number_of_swing_feet(  # Defines swing-foot counter.
+        self,  # Refers to current object.
+        k: int,  # Receives OCP node index.
+    ) -> int:  # Returns swing foot count.
+
+        return len(  # Returns count of swing feet.
+            self.get_swing_feet(k)
+        )
+
+    def print_schedule(  # Defines schedule printer.
+        self,  # Refers to current object.
+        start_node: int,  # Receives starting node.
+        end_node: int,  # Receives ending node.
+    ) -> None:  # Indicates this method returns nothing.
+
+        for k in range(  # Iterates through requested node range.
+            start_node,
+            end_node + 1,
+        ):
+
+            print(  # Prints schedule information.
+                f"k={k} "
+                f"phase={self.phase_id(k)} "
+                f"stance={self.get_stance_feet(k)} "
+                f"swing={self.get_swing_feet(k)}"
+            )
+
+    def register_contact_frames(  # Registers foot frames for contact constraints.
+        self,  # Refers to current robot object.
+        contact_frame_names: Sequence[str],  # Receives names of foot/contact frames.
+    ) -> None:  # Returns nothing.
+
+        self.contact_points = {}  # Clears old contact point dictionary.
+        self.contact_frame_names = []  # Clears old contact frame-name list.
+        self.contact_frame_ids = []  # Clears old contact frame-ID list.
+
+        for frame_name in contact_frame_names:  # Iterates through requested contact frames.
+            frame_id = self._get_frame_id_if_exists(frame_name)  # Gets Pinocchio frame ID.
+
+            if frame_id is None:  # Checks whether frame was not found.
+                raise ValueError(f"Contact frame '{frame_name}' was not found in the model.")  # Raises error.
+
+            contact = ContactPoint(  # Creates contact-point object.
+                name=str(frame_name),  # Stores contact name.
+                frame_name=str(frame_name),  # Stores frame name.
+                frame_id=int(frame_id),  # Stores frame ID.
+            )
+
+            self.contact_points[str(frame_name)] = contact  # Stores contact point by name.
+            self.contact_frame_names.append(str(frame_name))  # Stores contact frame name in order.
+            self.contact_frame_ids.append(int(frame_id))  # Stores contact frame ID in order.
+
+        self.number_of_contacts = len(self.contact_frame_ids)  # Stores number of contact frames.
+
+    def check_foot_contact_kinematics(  # Defines a numeric checker for foot contact kinematics.
+        self,  # Refers to the current robot object.
+        q_traj: Sequence[ArrayLike],  # Receives the full configuration trajectory.
+        v_traj: Sequence[ArrayLike],  # Receives the full velocity trajectory.
+        contact_schedule: ContactSchedule,  # Receives object that tells whether each foot is in contact.
+        ground_height: float = 0.0,  # Sets the flat-ground height, usually z = 0.
+        swing_clearance: float = 0.03,  # Sets the minimum allowed swing-foot height above ground.
+    ) -> dict[str, float]:  # Returns validation metrics as a dictionary.
+
+        q_arr = np.asarray(q_traj, dtype=float)  # Converts q trajectory to a NumPy array.
+
+        v_arr = np.asarray(v_traj, dtype=float)  # Converts v trajectory to a NumPy array.
+
+        if q_arr.ndim != 2 or q_arr.shape[1] != self.nq:  # Checks that q trajectory has shape (N, nq).
+            raise ValueError(f"q_traj must have shape (N, {self.nq}).")  # Raises error for invalid q trajectory shape.
+
+        if v_arr.ndim != 2 or v_arr.shape[1] != self.nv:  # Checks that v trajectory has shape (N, nv).
+            raise ValueError(f"v_traj must have shape (N, {self.nv}).")  # Raises error for invalid v trajectory shape.
+
+        max_stance_height_error = 0.0  # Initializes largest stance-foot height error.
+
+        max_stance_velocity_norm = 0.0  # Initializes largest stance-foot velocity norm.
+
+        max_swing_clearance_violation = 0.0  # Initializes largest swing-foot clearance violation.
+
+        for k in range(q_arr.shape[0]):  # Loops over every time index in the trajectory.
+
+            for foot_name in self.contact_frame_names:  # Loops over all registered foot/contact frames.
+
+                p = self.foot_position(q_arr[k], foot_name)  # Computes the foot position at time index k.
+
+                v_foot = self.foot_linear_velocity(q_arr[k], v_arr[k], foot_name)  # Computes the foot linear velocity at time index k.
+
+                in_contact = contact_schedule.is_in_contact(foot_name, k)  # Checks whether this foot should be in stance at index k.
+
+                if in_contact:  # Handles stance-foot constraints.
+
+                    height_error = abs(float(p[2] - ground_height))  # Computes absolute stance-foot height error from ground.
+
+                    velocity_norm = float(np.linalg.norm(v_foot))  # Computes stance-foot linear velocity magnitude.
+
+                    max_stance_height_error = max(  # Updates maximum stance height error.
+                        max_stance_height_error,  # Keeps previous maximum.
+                        height_error,  # Compares with current height error.
+                    )
+
+                    max_stance_velocity_norm = max(  # Updates maximum stance velocity norm.
+                        max_stance_velocity_norm,  # Keeps previous maximum.
+                        velocity_norm,  # Compares with current velocity norm.
+                    )
+
+                else:  # Handles swing-foot constraints.
+
+                    clearance_violation = max(  # Computes how much swing foot violates clearance.
+                        0.0,  # Uses zero if there is no violation.
+                        swing_clearance - float(p[2] - ground_height),  # Positive if foot is below required clearance.
+                    )
+
+                    max_swing_clearance_violation = max(  # Updates maximum swing clearance violation.
+                        max_swing_clearance_violation,  # Keeps previous maximum.
+                        clearance_violation,  # Compares with current clearance violation.
+                    )
+
+        return {  # Returns all validation metrics.
+            "max_stance_height_error": float(max_stance_height_error),  # Returns maximum stance-foot height error.
+            "max_stance_velocity_norm": float(max_stance_velocity_norm),  # Returns maximum stance-foot velocity norm.
+            "max_swing_clearance_violation": float(max_swing_clearance_violation),  # Returns maximum swing-foot clearance violation.
+        }
+
+class QuadrupedDynamics(RobotModelPinocchio, ContactSchedule):  # Defines quadruped dynamics class.
     def contact_generalized_force(  # Maps contact forces into generalized coordinates.
         self,  # Refers to current robot object.
         q: ArrayLike,  # Receives robot configuration.
@@ -1377,35 +1626,7 @@ class RobotDynamics(RobotKinematics):  # Defines dynamics subclass.
         residual = tau_id - tau_motor - tau_contact  # Builds symbolic residual.
 
         return residual  # Returns symbolic residual.
-
-    def finite_difference_acceleration(  # Estimates acceleration trajectory from velocity trajectory.
-        self,  # Refers to current robot object.
-        v_traj: Sequence[ArrayLike],  # Receives velocity trajectory.
-        dt: float,  # Receives timestep.
-    ) -> np.ndarray:  # Returns acceleration trajectory.
-
-        v_arr = np.asarray(v_traj, dtype=float)  # Converts velocity trajectory to NumPy array.
-
-        if v_arr.ndim != 2 or v_arr.shape[1] != self.nv:  # Checks expected shape.
-            raise ValueError(f"v_traj must have shape (N, {self.nv}).")  # Raises shape error.
-
-        if dt <= 0.0:  # Checks timestep validity.
-            raise ValueError("dt must be positive.")  # Raises invalid timestep error.
-
-        qdd = np.zeros_like(v_arr)  # Allocates acceleration array.
-
-        if v_arr.shape[0] == 1:  # Handles single-sample trajectory.
-            return qdd  # Returns zero acceleration.
-
-        qdd[0] = (v_arr[1] - v_arr[0]) / dt  # Uses forward difference at first point.
-
-        qdd[-1] = (v_arr[-1] - v_arr[-2]) / dt  # Uses backward difference at last point.
-
-        if v_arr.shape[0] > 2:  # Checks whether interior points exist.
-            qdd[1:-1] = (v_arr[2:] - v_arr[:-2]) / (2.0 * dt)  # Uses central difference for interior points.
-
-        return qdd  # Returns acceleration trajectory.
-
+    
     def compute_torque_trajectory_from_contacts(  # Computes torque trajectory from motion and contact-force trajectories.
         self,  # Refers to current robot object.
         q_traj: Sequence[ArrayLike],  # Receives configuration trajectory.
@@ -1490,141 +1711,413 @@ class RobotDynamics(RobotKinematics):  # Defines dynamics subclass.
             "rms_residual_norm": float(np.sqrt(np.mean(residual_norms**2))),  # RMS residual.
         }
 
-    def check_contact_force_constraints(  # Checks rigid-contact force validity.
-        self,  # Refers to current robot object.
-        contact_force_traj: Sequence[dict[str, ArrayLike]],  # Receives contact-force trajectory.
-        contact_schedule: ContactSchedule,  # Receives contact schedule object.
-        friction_coefficient: float,  # Receives friction coefficient.
-    ) -> dict[str, float]:  # Returns force-validation statistics.
+class QuadrupedSRBDynamics(ContactSchedule):  # Defines Single Rigid Body Dynamics on top of RobotDynamics.
+    """
+    Single Rigid Body Dynamics class.
 
-        if friction_coefficient <= 0.0:  # Checks friction coefficient validity.
-            raise ValueError("friction_coefficient must be positive.")  # Raises invalid friction error.
+    Purpose
+    -------
+    Implements MIT-style SRB dynamics for centroidal trajectory optimization.
 
-        max_friction_violation = 0.0  # Stores maximum friction-cone violation.
-        max_negative_normal_force = 0.0  # Stores maximum negative normal-force violation.
-        max_swing_force_norm = 0.0  # Stores maximum swing-foot force norm.
+    SRB state convention
+    --------------------
+    x =
+    [
+        cx, cy, cz,
+        vx, vy, vz,
+        qx, qy, qz, qw,
+        wx, wy, wz
+    ]
 
-        for k, force_dict in enumerate(contact_force_traj):  # Loops over trajectory nodes.
-            for foot_name in self.contact_frame_names:  # Loops over all registered feet.
-                force = self.as_vector(  # Retrieves and validates force vector.
-                    force_dict.get(foot_name, np.zeros(3)),  # Uses zero force if missing.
-                    3,  # Force must have length 3.
-                    f"lambda_{foot_name}",  # Error label.
-                )
+    Assumption
+    ----------
+    Mass and inertia are fixed during the OCP.
+    Contact forces are the control inputs.
+    Foot positions are known parameters from the foothold generator.
+    """
 
-                fx, fy, fz = force  # Unpacks contact force components.
+    def total_mass(self) -> float:  # Computes total robot mass.
+        """Returns total robot mass from the Pinocchio model."""
 
-                in_contact = contact_schedule.is_in_contact(foot_name, k)  # Checks stance/swing state.
+        return float(pin.computeTotalMass(self.model))  # Sums all link masses from the model.
 
-                if in_contact:  # Handles stance-foot constraints.
-                    negative_normal_violation = max(0.0, -fz)  # Measures negative normal-force violation.
+    def centroidal_inertia(self, q_nominal: ArrayLike) -> np.ndarray:  # Computes nominal SRB inertia.
+        """Computes centroidal inertia once at a nominal standing configuration."""
 
-                    friction_violation_x = max(0.0, abs(fx) - friction_coefficient * fz)  # Checks x friction cone.
+        q_nominal = self.as_vector(q_nominal, self.nq, "q_nominal")  # Validates nominal configuration.
 
-                    friction_violation_y = max(0.0, abs(fy) - friction_coefficient * fz)  # Checks y friction cone.
+        v_zero = np.zeros(self.nv)  # Creates zero velocity for inertia computation.
 
-                    max_negative_normal_force = max(  # Updates max negative-normal violation.
-                        max_negative_normal_force,  # Keeps previous maximum.
-                        negative_normal_violation,  # Compares with current violation.
-                    )
+        pin.ccrba(self.model, self.data, q_nominal, v_zero)  # Computes centroidal composite rigid-body quantities.
 
-                    max_friction_violation = max(  # Updates max friction violation.
-                        max_friction_violation,  # Keeps previous maximum.
-                        friction_violation_x,  # Compares with current x violation.
-                        friction_violation_y,  # Compares with current y violation.
-                    )
+        inertia = np.asarray(self.data.Ig.inertia, dtype=float)  # Extracts rotational centroidal inertia.
 
-                else:  # Handles swing-foot constraints.
-                    swing_force_norm = float(np.linalg.norm(force))  # Computes swing-foot force magnitude.
+        return 0.5 * (inertia + inertia.T)  # Symmetrizes inertia for numerical safety.
 
-                    max_swing_force_norm = max(  # Updates max swing-foot force magnitude.
-                        max_swing_force_norm,  # Keeps previous maximum.
-                        swing_force_norm,  # Compares with current swing force.
-                    )
+    def set_srbd_inertia(self, q_nominal: ArrayLike) -> None:  # Stores fixed SRB mass and inertia.
+        """Stores constant mass and inertia for MIT-style SRB dynamics."""
 
-        return {  # Returns force-validation metrics.
-            "max_friction_violation": float(max_friction_violation),  # Largest friction-cone violation.
-            "max_negative_normal_force": float(max_negative_normal_force),  # Largest negative normal-force violation.
-            "max_swing_force_norm": float(max_swing_force_norm),  # Largest swing-foot force norm.
+        self.srbd_mass = self.total_mass()  # Stores total robot mass.
+
+        self.srbd_inertia = self.centroidal_inertia(q_nominal)  # Stores fixed nominal inertia.
+
+    def gravity_vector(self) -> np.ndarray:  # Returns gravity acceleration vector.
+        """Returns world gravity vector used by SRB dynamics."""
+
+        return np.asarray(self.model.gravity.linear, dtype=float).reshape(3)  # Uses Pinocchio model gravity.
+
+    def split_srbd_state(self, x: ArrayLike) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:  # Splits SRB state.
+        """Splits SRB state into COM position, COM velocity, quaternion, and angular velocity."""
+
+        x = self.as_vector(x, 13, "x_srbd")  # Validates SRB state size.
+
+        com_position = x[0:3]  # Extracts COM position.
+
+        com_velocity = x[3:6]  # Extracts COM velocity.
+
+        quaternion_xyzw = x[6:10]  # Extracts quaternion in xyzw order.
+
+        omega = x[10:13]  # Extracts angular velocity.
+
+        return com_position, com_velocity, quaternion_xyzw, omega  # Returns split state.
+
+    def contact_moment_arms(self, com_position: ArrayLike, foot_positions: dict[str, ArrayLike]) -> dict[str, np.ndarray]:  # Computes moment arms.
+        """Computes r_i = p_i - c for each contact foot."""
+
+        com_position = self.as_vector(com_position, 3, "com_position")  # Validates COM position.
+
+        return {  # Builds foot-name to moment-arm dictionary.
+            foot_name: self.as_vector(position, 3, f"{foot_name}_position") - com_position  # Computes p_i - c.
+            for foot_name, position in foot_positions.items()  # Iterates through foot positions.
         }
 
+    def net_contact_force(self, contact_forces: dict[str, ArrayLike]) -> np.ndarray:  # Computes net force.
+        """Computes Σ f_i."""
 
-class RobotLimitsMixin(RobotDynamics):  # Defines limits subclass.
-    """
-    Limits subclass.
+        net_force = np.zeros(3)  # Initializes net force.
 
-    Contains joint-position, joint-velocity, and motor-torque limit helpers.
-    """
+        for foot_name, force in contact_forces.items():  # Iterates through contact forces.
+            net_force += self.as_vector(force, 3, f"lambda_{foot_name}")  # Adds validated force.
 
-    def get_limits(self) -> RobotLimits:  # Returns full limit object.
-        return self.limits  # Returns limits.
+        return net_force  # Returns net force.
 
-    def position_limits(self) -> Tuple[np.ndarray, np.ndarray]:  # Returns position limits.
-        return self.limits.q_min.copy(), self.limits.q_max.copy()  # Returns copies.
+    def net_contact_moment(self, com_position: ArrayLike, foot_positions: dict[str, ArrayLike], contact_forces: dict[str, ArrayLike]) -> np.ndarray:  # Computes net moment.
+        """Computes Σ (r_i × f_i)."""
 
-    def velocity_limits(self) -> Tuple[np.ndarray, np.ndarray]:  # Returns velocity limits.
-        return self.limits.v_min.copy(), self.limits.v_max.copy()  # Returns copies.
+        moment_arms = self.contact_moment_arms(com_position, foot_positions)  # Computes moment arms.
 
-    def torque_limits(self) -> Tuple[np.ndarray, np.ndarray]:  # Returns torque limits.
-        return self.limits.u_min.copy(), self.limits.u_max.copy()  # Returns copies.
+        net_moment = np.zeros(3)  # Initializes net moment.
 
-    def clip_configuration(self, q: ArrayLike) -> np.ndarray:  # Clips q to limits.
-        q = self.as_vector(q, self.nq, "q")  # Validates q.
+        for foot_name, r_i in moment_arms.items():  # Iterates through moment arms.
+            if foot_name not in contact_forces:  # Checks matching force exists.
+                continue  # Skips feet without force entries.
 
-        return np.clip(q, self.limits.q_min, self.limits.q_max)  # Returns clipped q.
+            f_i = self.as_vector(contact_forces[foot_name], 3, f"lambda_{foot_name}")  # Validates contact force.
 
-    def is_state_within_limits(self, x: ArrayLike) -> bool:  # Checks state limits.
-        q, v = self.split_state(x)  # Splits state.
+            net_moment += np.cross(r_i, f_i)  # Adds r_i cross f_i.
 
-        return bool(  # Converts result to Python bool.
-            np.all(q >= self.limits.q_min)  # Checks lower q limit.
-            and np.all(q <= self.limits.q_max)  # Checks upper q limit.
-            and np.all(v >= self.limits.v_min)  # Checks lower v limit.
-            and np.all(v <= self.limits.v_max)  # Checks upper v limit.
+        return net_moment  # Returns net moment.
+
+    def srbd_linear_acceleration(self, contact_forces: dict[str, ArrayLike]) -> np.ndarray:  # Computes COM acceleration.
+        """Computes cdd = Σf / m + g."""
+
+        if not hasattr(self, "srbd_mass"):  # Checks whether SRB mass was initialized.
+            self.srbd_mass = self.total_mass()  # Initializes mass from Pinocchio if missing.
+
+        return self.net_contact_force(contact_forces) / self.srbd_mass + self.gravity_vector()  # Returns linear acceleration.
+
+    def srbd_angular_acceleration(self, omega: ArrayLike, com_position: ArrayLike, foot_positions: dict[str, ArrayLike], contact_forces: dict[str, ArrayLike]) -> np.ndarray:  # Computes angular acceleration.
+        """Computes ωdot = I⁻¹(Σ(r×f) - ω×Iω)."""
+
+        omega = self.as_vector(omega, 3, "omega")  # Validates angular velocity.
+
+        inertia = self.srbd_inertia_matrix()  # Reads fixed inertia.
+
+        net_moment = self.net_contact_moment(com_position, foot_positions, contact_forces)  # Computes net contact moment.
+
+        gyroscopic = np.cross(omega, inertia @ omega)  # Computes ω × Iω.
+
+        return np.linalg.solve(inertia, net_moment - gyroscopic)  # Solves for angular acceleration.
+
+    def quaternion_derivative(self, quaternion_xyzw: ArrayLike, omega: ArrayLike) -> np.ndarray:  # Computes quaternion derivative.
+        """Computes qdot = 0.5 * Omega(omega) * q for xyzw quaternion order."""
+        # 1. Validate and convert inputs to 1D arrays
+        q = self.as_vector(quaternion_xyzw, 4, "quaternion_xyzw")
+        w = self.as_vector(omega, 3, "omega")
+        
+        wx, wy, wz = w[0], w[1], w[2]
+        
+        # 2. Build the 4x4 matrix mapping body angular velocity to xyzw qdot
+        Omega = np.array([
+            [  0,  wz, -wy,  wx],
+            [-wz,   0,  wx,  wy],
+            [ wy, -wx,   0,  wz],
+            [-wx, -wy, -wz,   0]
+        ], dtype=float)
+        
+        # 3. Perform a vectorized matrix-vector multiplication
+        return 0.5 * (Omega @ q)
+    
+    def quaternion_derivative_ca(self, quaternion_xyzw: ca.SX, omega: ca.SX) -> ca.SX:
+        """Computes symbolic qdot = 0.5 * Omega(omega) * q for xyzw quaternion order."""
+        # 1. Ensure inputs are handled as symbolic expressions
+        q = ca.as_vector(quaternion_xyzw)
+        w = ca.as_vector(omega)
+        
+        wx, wy, wz = w[0], w[1], w[2]
+        
+        # 2. Construct the symbolic 4x4 matrix layout block-by-block
+        Omega = ca.vertcat(
+            ca.horzcat(  0,  wz, -wy,  wx),
+            ca.horzcat(-wz,   0,  wx,  wy),
+            ca.horzcat( wy, -wx,   0,  wz),
+            ca.horzcat(-wx, -wy, -wz,   0)
+        )
+        
+        # 3. Return the symbolic multiplication graph
+        return 0.5 * ca.mtimes(Omega, q)
+
+    def srbd_continuous_dynamics(self, x: ArrayLike, lambda_dict: dict[str, ArrayLike], foot_positions: dict[str, ArrayLike]) -> np.ndarray:  # Computes SRB xdot.
+        """Computes continuous-time SRB dynamics xdot."""
+
+        com_position, com_velocity, quaternion_xyzw, omega = self.split_srbd_state(x)  # Splits SRB state.
+
+        com_acceleration = self.srbd_linear_acceleration(lambda_dict)  # Computes COM acceleration.
+
+        quaternion_dot = self.quaternion_derivative(quaternion_xyzw, omega)  # Computes quaternion derivative.
+
+        omega_dot = self.srbd_angular_acceleration(omega, com_position, foot_positions, lambda_dict)  # Computes angular acceleration.
+
+        return np.concatenate([com_velocity, com_acceleration, quaternion_dot, omega_dot])  # Returns xdot.
+
+    def _casadi_cross(self, a, b):  # Computes symbolic cross product.
+        """Builds CasADi cross product."""
+
+        return ca.vertcat(  # Returns stacked cross-product vector.
+            a[1] * b[2] - a[2] * b[1],  # Computes x component.
+            a[2] * b[0] - a[0] * b[2],  # Computes y component.
+            a[0] * b[1] - a[1] * b[0],  # Computes z component.
         )
 
-    def is_control_within_limits(self, u: ArrayLike) -> bool:  # Checks control limits.
-        u = self.as_vector(u, self.nu, "u")  # Validates u.
+    def srbd_continuous_dynamics_ca(self, x, lambda_dict: dict[str, object], foot_positions: dict[str, object]):  # Builds symbolic SRB dynamics.
+        """Builds CasADi symbolic SRB continuous dynamics."""
 
-        return bool(  # Converts result to Python bool.
-            np.all(u >= self.limits.u_min)  # Checks lower torque/control limit.
-            and np.all(u <= self.limits.u_max)  # Checks upper torque/control limit.
+        if ca is None:  # Checks CasADi availability.
+            raise ImportError("CasADi is not installed.")  # Raises clear error.
+
+        c = x[0:3]  # Extracts symbolic COM position.
+
+        v = x[3:6]  # Extracts symbolic COM velocity.
+
+        q = x[6:10]  # Extracts symbolic quaternion.
+
+        omega = x[10:13]  # Extracts symbolic angular velocity.
+
+        mass = ca.DM(self.srbd_mass if hasattr(self, "srbd_mass") else self.total_mass())  # Uses fixed SRB mass.
+
+        inertia = ca.DM(self.srbd_inertia_matrix())  # Uses fixed SRB inertia.
+
+        gravity = ca.DM(self.gravity_vector())  # Uses gravity vector.
+
+        net_force = ca.DM.zeros(3)  # Initializes symbolic net force.
+
+        net_moment = ca.DM.zeros(3)  # Initializes symbolic net moment.
+
+        for foot_name, force in lambda_dict.items():  # Iterates through symbolic contact forces.
+            f_i = force  # Reads symbolic force.
+
+            p_i = foot_positions[foot_name]  # Reads symbolic or numeric foot position.
+
+            r_i = p_i - c  # Computes symbolic moment arm.
+
+            net_force += f_i  # Adds force.
+
+            net_moment += self._casadi_cross(r_i, f_i)  # Adds moment.
+
+        cdd = net_force / mass + gravity  # Computes symbolic COM acceleration.
+
+        qx = q[0]  # Extracts qx.
+
+        qy = q[1]  # Extracts qy.
+
+        qz = q[2]  # Extracts qz.
+
+        qw = q[3]  # Extracts qw.
+
+        wx = omega[0]  # Extracts wx.
+
+        wy = omega[1]  # Extracts wy.
+
+        wz = omega[2]  # Extracts wz.
+
+        qdot = 0.5 * ca.vertcat(  # Builds symbolic quaternion derivative.
+            qw * wx + qy * wz - qz * wy,  # Computes qx dot.
+            qw * wy + qz * wx - qx * wz,  # Computes qy dot.
+            qw * wz + qx * wy - qy * wx,  # Computes qz dot.
+            -qx * wx - qy * wy - qz * wz,  # Computes qw dot.
         )
 
-    def state_limit_residual_ca(self, x):  # Builds symbolic state-limit residuals for inequality constraints.
-        if ca is None:  # Checks whether CasADi is installed.
+        gyro = self._casadi_cross(omega, inertia @ omega)  # Computes symbolic gyroscopic term.
+
+        omega_dot = ca.solve(inertia, net_moment - gyro)  # Solves symbolic angular acceleration.
+
+        return ca.vertcat(v, cdd, qdot, omega_dot)  # Returns symbolic xdot.
+
+    def srbd_euler_step(self, x: ArrayLike, lambda_dict: dict[str, ArrayLike], foot_positions: dict[str, ArrayLike], dt: float) -> np.ndarray:  # Integrates one Euler step.
+        """Performs explicit Euler integration of SRB dynamics."""
+
+        if dt <= 0.0:  # Checks timestep validity.
+            raise ValueError("dt must be positive.")  # Raises invalid timestep error.
+
+        x = self.as_vector(x, 13, "x_srbd")  # Validates SRB state.
+
+        x_next = x + dt * self.srbd_continuous_dynamics(x, lambda_dict, foot_positions)  # Applies Euler step.
+
+        quat_norm = np.linalg.norm(x_next[6:10])  # Computes quaternion norm.
+
+        if quat_norm > 0.0:  # Checks quaternion norm validity.
+            x_next[6:10] = x_next[6:10] / quat_norm  # Normalizes quaternion.
+
+        return x_next  # Returns next state.
+
+    def make_srbd_dynamics_function(self, backend: Literal["SX", "MX"] = "SX"):  # Creates CasADi SRB dynamics function.
+        """Creates CasADi Function f_srbd(x, lambda_flat, foot_flat) = xdot."""
+
+        if ca is None:  # Checks CasADi availability.
             raise ImportError("CasADi is not installed.")  # Raises clear error.
 
-        q, v = self.split_state_ca(x)  # Splits symbolic state.
+        sym = ca.SX if backend == "SX" else ca.MX  # Selects symbolic backend.
 
-        q_min = ca.DM(self.limits.q_min)  # Converts q lower limits to CasADi DM.
-        q_max = ca.DM(self.limits.q_max)  # Converts q upper limits to CasADi DM.
-        v_min = ca.DM(self.limits.v_min)  # Converts v lower limits to CasADi DM.
-        v_max = ca.DM(self.limits.v_max)  # Converts v upper limits to CasADi DM.
+        x = sym.sym("x_srbd", 13)  # Creates symbolic SRB state.
 
-        return ca.vertcat(q - q_min, q_max - q, v - v_min, v_max - v)  # Returns residuals >= 0 when valid.
+        lambda_flat = sym.sym("lambda_flat", 3 * self.number_of_contacts)  # Creates symbolic contact-force vector.
 
-    def control_limit_residual_ca(self, u):  # Builds symbolic control-limit residuals for inequality constraints.
-        if ca is None:  # Checks whether CasADi is installed.
+        foot_flat = sym.sym("foot_flat", 3 * self.number_of_contacts)  # Creates symbolic foot-position vector.
+
+        lambda_dict = {}  # Initializes force dictionary.
+
+        foot_positions = {}  # Initializes foot-position dictionary.
+
+        for i, foot_name in enumerate(self.contact_frame_names):  # Iterates through registered feet.
+            lambda_dict[foot_name] = lambda_flat[3 * i : 3 * i + 3]  # Maps force slice.
+
+            foot_positions[foot_name] = foot_flat[3 * i : 3 * i + 3]  # Maps position slice.
+
+        xdot = self.srbd_continuous_dynamics_ca(x, lambda_dict, foot_positions)  # Builds symbolic xdot.
+
+        return ca.Function("f_srbd", [x, lambda_flat, foot_flat], [xdot])  # Returns CasADi function.
+
+    def centroidal_force_balance_residual(self, cdd: ArrayLike, contact_forces: dict[str, ArrayLike]) -> np.ndarray:  # Computes force residual.
+        """Evaluates m*cdd - Σf - m*g."""
+
+        if not hasattr(self, "srbd_mass"):  # Checks mass setup.
+            self.srbd_mass = self.total_mass()  # Initializes mass if missing.
+
+        cdd = self.as_vector(cdd, 3, "cdd")  # Validates COM acceleration.
+
+        return self.srbd_mass * cdd - self.net_contact_force(contact_forces) - self.srbd_mass * self.gravity_vector()  # Returns residual.
+
+    def centroidal_moment_balance_residual(self, omega: ArrayLike, omegadot: ArrayLike, com_position: ArrayLike, foot_positions: dict[str, ArrayLike], contact_forces: dict[str, ArrayLike]) -> np.ndarray:  # Computes moment residual.
+        """Evaluates I*ωdot + ω×Iω - Σ(r×f)."""
+
+        omega = self.as_vector(omega, 3, "omega")  # Validates angular velocity.
+
+        omegadot = self.as_vector(omegadot, 3, "omegadot")  # Validates angular acceleration.
+
+        inertia = self.srbd_inertia_matrix()  # Reads fixed inertia.
+
+        gyro = np.cross(omega, inertia @ omega)  # Computes gyroscopic term.
+
+        moment = self.net_contact_moment(com_position, foot_positions, contact_forces)  # Computes net contact moment.
+
+        return inertia @ omegadot + gyro - moment  # Returns moment residual.
+
+    def srbd_dynamics_residual(self, x: ArrayLike, xdot: ArrayLike, lambda_dict: dict[str, ArrayLike], foot_positions: dict[str, ArrayLike]) -> np.ndarray:  # Computes SRB residual.
+        """Stacks force and moment balance residuals."""
+
+        com_position, _, _, omega = self.split_srbd_state(x)  # Splits SRB state.
+
+        xdot = self.as_vector(xdot, 13, "xdot_srbd")  # Validates state derivative.
+
+        cdd = xdot[3:6]  # Extracts COM acceleration.
+
+        omegadot = xdot[10:13]  # Extracts angular acceleration.
+
+        force_residual = self.centroidal_force_balance_residual(cdd, lambda_dict)  # Computes force residual.
+
+        moment_residual = self.centroidal_moment_balance_residual(omega, omegadot, com_position, foot_positions, lambda_dict)  # Computes moment residual.
+
+        return np.concatenate([force_residual, moment_residual])  # Returns 6D residual.
+
+    def srbd_dynamics_residual_ca(self, x, xdot, lambda_dict: dict[str, object], foot_positions: dict[str, object]):  # Builds symbolic residual.
+        """Builds symbolic SRB dynamics residual."""
+
+        if ca is None:  # Checks CasADi availability.
             raise ImportError("CasADi is not installed.")  # Raises clear error.
 
-        u_min = ca.DM(self.limits.u_min)  # Converts control lower limits to CasADi DM.
-        u_max = ca.DM(self.limits.u_max)  # Converts control upper limits to CasADi DM.
+        c = x[0:3]  # Extracts symbolic COM position.
 
-        return ca.vertcat(u - u_min, u_max - u)  # Returns residuals >= 0 when valid.
+        omega = x[10:13]  # Extracts symbolic angular velocity.
 
+        cdd = xdot[3:6]  # Extracts symbolic COM acceleration.
 
-class RobotModelPinocchio(RobotLimitsMixin):  # Defines general full Pinocchio robot class.
-    """
-    General full Pinocchio model.
+        omegadot = xdot[10:13]  # Extracts symbolic angular acceleration.
 
-    This class exposes robot-agnostic model loading, kinematics,
-    dynamics, limits, contact helpers, and centroidal quantities.
-    """
+        mass = ca.DM(self.srbd_mass if hasattr(self, "srbd_mass") else self.total_mass())  # Reads mass.
 
-    pass  # Keeps final class behavior inherited from parent classes.
+        inertia = ca.DM(self.srbd_inertia_matrix())  # Reads inertia.
 
-class QuadrupedLIPMKinematics(RobotKinematics):  # Defines quadruped LIPM kinematic reference helpers.
+        gravity = ca.DM(self.gravity_vector())  # Reads gravity.
+
+        net_force = ca.DM.zeros(3)  # Initializes net force.
+
+        net_moment = ca.DM.zeros(3)  # Initializes net moment.
+
+        for foot_name, force in lambda_dict.items():  # Iterates through contact forces.
+            f_i = force  # Reads symbolic force.
+
+            p_i = foot_positions[foot_name]  # Reads symbolic/numeric foot position.
+
+            r_i = p_i - c  # Computes symbolic moment arm.
+
+            net_force += f_i  # Adds force.
+
+            net_moment += self._casadi_cross(r_i, f_i)  # Adds moment.
+
+        force_residual = mass * cdd - net_force - mass * gravity  # Builds force residual.
+
+        moment_residual = inertia @ omegadot + self._casadi_cross(omega, inertia @ omega) - net_moment  # Builds moment residual.
+
+        return ca.vertcat(force_residual, moment_residual)  # Returns symbolic 6D residual.
+
+    def validate_srbd_dynamics(self, X: Sequence[ArrayLike], Xdot: Sequence[ArrayLike], contact_force_traj: Sequence[dict[str, ArrayLike]], foot_position_traj: Sequence[dict[str, ArrayLike]]) -> dict[str, np.ndarray]:  # Validates SRB trajectory.
+        """Evaluates SRB residuals over a trajectory."""
+
+        residuals = []  # Initializes residual list.
+
+        for k in range(len(X)):  # Iterates through nodes.
+            residual = self.srbd_dynamics_residual(X[k], Xdot[k], contact_force_traj[k], foot_position_traj[k])  # Computes node residual.
+
+            residuals.append(residual)  # Stores residual.
+
+        residuals = np.asarray(residuals, dtype=float)  # Converts residuals to array.
+
+        return {"residuals": residuals, "norms": np.linalg.norm(residuals, axis=1)}  # Returns residuals and norms.
+
+    def srbd_residual_statistics(self, residuals: np.ndarray) -> dict[str, float]:  # Computes residual statistics.
+        """Computes trajectory-level SRB residual metrics."""
+
+        residuals = np.asarray(residuals, dtype=float)  # Converts residuals to array.
+
+        norms = np.linalg.norm(residuals, axis=1)  # Computes residual norms.
+
+        return {  # Returns summary statistics.
+            "max_residual_norm": float(np.max(norms)),  # Returns maximum norm.
+            "mean_residual_norm": float(np.mean(norms)),  # Returns mean norm.
+            "rms_residual_norm": float(np.sqrt(np.mean(norms**2))),  # Returns RMS norm.
+        }
+
+class QuadrupedLIPMKinematics(RobotModelPinocchio):  # Defines quadruped LIPM kinematic reference helpers.
     """
     Quadruped LIPM kinematics subclass.
 
@@ -1881,6 +2374,181 @@ class QuadrupedLIPMKinematics(RobotKinematics):  # Defines quadruped LIPM kinema
         return FootstepReference(  # Returns footstep reference.
             foot_positions=foot_positions,  # Stores desired foot locations.
         )
+    
+    def generate_nominal_footholds(  # Generates nominal standing footholds.
+        self,  # Refers to current robot object.
+        q: ArrayLike,  # Receives robot configuration.
+    ) -> dict[str, np.ndarray]:  # Returns foothold dictionary.
+
+        """
+        Generates nominal standing footholds.
+
+        Purpose
+        -------
+        Creates a nominal set of footholds directly from the
+        current robot configuration.
+
+        This is primarily used as the initial foothold set for
+        SRB trajectory optimization.
+
+        Returns
+        -------
+        dict[str, np.ndarray]
+            Mapping:
+
+                foot_name -> [x, y, z]
+        """
+
+        return self.get_initial_foot_positions(  # Reuses existing functionality.
+            q=q,
+        )
+    
+    def generate_trot_foothold_sequence(  # Generates heuristic trot footholds.
+        self,  # Refers to current robot object.
+        contact_schedule: ContactSchedule,  # Receives contact schedule.
+        initial_foot_positions: dict[str, np.ndarray],  # Receives initial footholds.
+        desired_forward_velocity: float,  # Receives desired forward velocity.
+        step_time: float,  # Receives trot phase duration.
+        horizon_nodes: int,  # Receives number of nodes.
+    ) -> FootstepReference:  # Returns foothold reference.
+
+        """
+        Generates fixed footholds for SRB trajectory optimization.
+
+        Purpose
+        -------
+        Produces a sequence of footholds that remain fixed during
+        stance phases and advance during swing phases.
+
+        These footholds are NOT optimization variables.
+
+        They are used as known parameters when computing:
+
+            tau = Σ(r × f)
+
+        inside SRB dynamics.
+
+        Returns
+        -------
+        FootstepReference
+        """
+
+        foot_positions = {}  # Allocates foothold storage.
+
+        step_length = (  # Computes nominal step length.
+            desired_forward_velocity
+            * step_time
+        )
+
+        for foot_name in self.contact_frame_names:  # Iterates through feet.
+
+            foot_positions[foot_name] = []  # Allocates trajectory.
+
+            current_position = np.asarray(  # Copies initial foothold.
+                initial_foot_positions[foot_name],
+                dtype=float,
+            )
+
+            previous_contact = contact_schedule.is_in_contact(  # Reads first contact state.
+                foot_name,
+                0,
+            )
+
+            for k in range(horizon_nodes):  # Iterates through nodes.
+
+                current_contact = contact_schedule.is_in_contact(  # Checks contact state.
+                    foot_name,
+                    k,
+                )
+
+                if (  # Detects swing -> stance transition.
+                    current_contact
+                    and
+                    not previous_contact
+                ):
+
+                    current_position = current_position.copy()  # Copies foothold.
+
+                    current_position[0] += step_length  # Advances foothold forward.
+
+                foot_positions[foot_name].append(  # Stores foothold.
+                    current_position.copy()
+                )
+
+                previous_contact = current_contact  # Updates contact state.
+
+            foot_positions[foot_name] = np.asarray(  # Converts trajectory to array.
+                foot_positions[foot_name],
+                dtype=float,
+            )
+
+        return FootstepReference(  # Returns foothold reference.
+            foot_positions=foot_positions,
+        )
+    
+    def footholds_at_node(  # Returns footholds for one node.
+        self,  # Refers to current robot object.
+        footstep_reference: FootstepReference,  # Receives foothold reference.
+        k: int,  # Receives node index.
+    ) -> dict[str, np.ndarray]:  # Returns foothold dictionary.
+
+        """
+        Returns footholds for one node.
+
+        Purpose
+        -------
+        Convenience helper used by SRB dynamics and constraints.
+
+        Returns
+        -------
+        dict[str, np.ndarray]
+            Mapping:
+
+                foot_name -> [x, y, z]
+        """
+
+        return footstep_reference.all_foot_positions(  # Reuses FootstepReference helper.
+            k=k,
+        )
+    
+    def stance_foot_positions(  # Returns stance-foot footholds.
+        self,  # Refers to current robot object.
+        footstep_reference: FootstepReference,  # Receives foothold reference.
+        contact_schedule: ContactSchedule,  # Receives contact schedule.
+        k: int,  # Receives node index.
+    ) -> dict[str, np.ndarray]:  # Returns stance-foot dictionary.
+
+        """
+        Returns stance-foot footholds.
+
+        Purpose
+        -------
+        Extracts only feet that are currently in contact.
+
+        Used by SRB dynamics because swing feet satisfy:
+
+            lambda = 0
+
+        and therefore do not contribute to:
+
+            tau = Σ(r × f)
+        """
+
+        stance_feet = contact_schedule.get_stance_feet(  # Retrieves stance feet.
+            k,
+        )
+
+        all_positions = footstep_reference.all_foot_positions(  # Retrieves all footholds.
+            k,
+        )
+
+        return {  # Builds stance-foot dictionary.
+            foot_name: all_positions[foot_name]
+            for foot_name in stance_feet
+        }
+    
+
+
 
     def swing_height_profile_ca(  # Builds symbolic parabolic swing-height expression.
         self,  # Refers to current robot object.
@@ -2049,10 +2717,8 @@ class QuadrupedLIPMKinematics(RobotKinematics):  # Defines quadruped LIPM kinema
 
         return q_ref_pin  # Returns Pinocchio-format reconstructed full-body trajectory.
 
-class QuadrupedLIPMDynamics(  # Defines quadruped LIPM dynamics class.
-    QuadrupedLIPMKinematics,  # Inherits quadruped LIPM kinematic reference helpers.
-    RobotDynamics,  # Inherits general Pinocchio dynamics methods.
-):
+class QuadrupedLIPMDynamics(QuadrupedLIPMKinematics):  # Defines quadruped LIPM dynamics class.
+
     """
     Quadruped LIPM dynamics class.
 

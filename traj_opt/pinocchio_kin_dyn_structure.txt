@@ -4,29 +4,21 @@ IMPORTS
 
 from __future__ import annotations
  └── Enables modern type hints inside this file.
-
 from dataclasses import dataclass
  └── Imports dataclass for structured result containers.
-
 from pathlib import Path
  └── Imports Path for robust path handling.
-
 from typing import Optional, Sequence, Tuple, Literal, Union
  └── Imports typing utilities.
  └── ADD Union because CasADi symbolic vectors may be accepted beside NumPy arrays.
-
 import numpy as np
  └── Imports NumPy for vector and matrix operations.
-
 try import pinocchio as pin
  └── Imports Pinocchio as the main rigid-body model/dynamics backend.
-
 try import RobotWrapper
  └── Imports Pinocchio RobotWrapper for URDF/MJCF model loading.
-
 try import casadi as ca
  └── NEW: Imports CasADi for symbolic variables, symbolic concatenation, and AD-ready expressions.
-
 except ImportError
  └── NEW: Keeps CasADi optional.
  └── If CasADi is not installed, numeric Pinocchio functionality still works.
@@ -36,21 +28,17 @@ TYPE ALIASES
 
 ArrayLike
  └── allows functions to accept either Python sequences or NumPy arrays
-
 CasadiLike
  └── NEW: allows functions to accept CasADi SX, MX, or DM symbolic/numeric expressions
-
 VectorLike
  └── NEW: allows helper functions to accept either ArrayLike or CasadiLike
-
 ModelFileType
  └── records supported robot model file formats: URDF or MJCF
-
 RenderMode
  └── records supported visualization modes
 
 
-HELPER / DATA CONTAINER CLASSES
+GENERAL HELPER / DATA CONTAINER CLASSES
 
 HelperClass
  └── Marker base class
@@ -73,16 +61,6 @@ RobotLimits
            └── stores maximum control/torque limits
 
 
-ContactPoint
- └── Contact metadata storage
-      ├── name
-      │    └── stores user-facing contact name
-      ├── frame_name
-      │    └── stores Pinocchio frame name used for contact
-      └── frame_id
-           └── stores Pinocchio frame ID
-
-
 COMReference
  └── COM trajectory storage
       ├── position
@@ -93,37 +71,7 @@ COMReference
            └── stores COM acceleration reference over the horizon
 
 
-FootstepReference
- └── Footstep trajectory storage
-      └── foot_positions
-           └── stores desired foothold locations for each foot
-
-
-SwingFootReference
- └── Swing-foot trajectory storage
-      └── foot_positions
-           └── stores desired swing-foot trajectories for each foot
-
-
-ContactSchedule
- └── Contact timing
-      ├── phase_id(k)
-      │    └── returns current trot phase index
-      ├── get_stance_feet(k)
-      │    └── returns feet that should be in stance at node k
-      ├── get_swing_feet(k)
-      │    └── returns feet that should be in swing at node k
-      ├── is_in_contact(foot_name, k)
-      │    └── checks whether a given foot is in stance
-      ├── number_of_stance_feet(k)
-      │    └── returns number of stance feet
-      ├── number_of_swing_feet(k)
-      │    └── returns number of swing feet
-      └── print_schedule(start_node, end_node)
-           └── prints stance/swing schedule over a node range
-
-
-GENERAL PINOCCHIO ROBOT FUNCTIONALITY
+GENERAL ROBOT FUNCTIONALITY, USING PINOCCHIO
 
 RobotModelBase
  ├── Model file handling
@@ -192,8 +140,14 @@ RobotModelBase
  │    ├── _scalar_or_vector_limit(value, size, name)
  │    │    └── converts scalar/vector limits into valid numeric arrays
  │    │    └── remains NumPy-only because limits are fixed numeric bounds
- │    └── _build_limits(torque_limit, velocity_limit)
- │         └── builds RobotLimits from model and user limits
+ │    |── _build_limits(torque_limit, velocity_limit)
+ │    |    └── builds RobotLimits from model and user limits
+ |    ├── Limit accessors
+ |    ├── Limit projection
+ |    ├── Numeric limit validation
+ |    └── Symbolic limit expressions
+           ├── state_limit_residual_ca(x)
+           └── control_limit_residual_ca(u)
  │
  └── Model introspection
       ├── joint_names()
@@ -221,10 +175,6 @@ RobotKinematics
  │    └── quadratic_position_cost_ca(current_position, target_position, ...)
  │         └── NEW: builds CasADi symbolic squared position-error cost
  │
- ├── Contact-frame registration
- │    └── register_contact_frames(contact_frame_names)
- │         └── registers foot/contact frames for locomotion constraints
- │
  ├── General frame kinematics
  │    ├── frame_pose(q, frame_name)
  │    │    └── computes world SE3 pose using pin.framesForwardKinematics
@@ -237,18 +187,6 @@ RobotKinematics
  │    └── frame_velocity_derivatives(q, v, frame_name)
  │         └── NEW: computes Pinocchio frame-velocity derivatives
  │
- ├── Foot/contact kinematics
- │    ├── foot_position(q, foot_name)
- │    │    └── computes registered foot position
- │    ├── foot_linear_velocity(q, v, foot_name)
- │    │    └── computes registered foot linear velocity
- │    ├── foot_linear_jacobian(q, foot_name)
- │    │    └── computes 3 × nv registered foot linear Jacobian
- │    ├── foot_linear_jacobian_time_variation(q, v, foot_name)
- │    │    └── NEW: computes 3 × nv dJ/dt for registered foot
- │    └── all_foot_positions(q)
- │         └── computes positions of all registered feet
- │
  ├── Center-of-mass kinematics
  │    ├── center_of_mass_position(q)
  │    │    └── computes full-body COM position using Pinocchio
@@ -256,12 +194,6 @@ RobotKinematics
  │    │    └── computes full-body COM velocity using Pinocchio
  │    └── center_of_mass_jacobian(q)
  │         └── NEW: computes COM Jacobian using pin.jacobianCenterOfMass
- │
- └── Kinematic validation
-      └── check_foot_contact_kinematics(q_traj, v_traj, contact_schedule)
-           └── checks stance height, stance velocity, and swing-foot clearance
-
-
 
 RobotDynamics
  ├── State-space dynamics
@@ -310,26 +242,196 @@ RobotDynamics
       └── check_contact_force_constraints(...)
 
 
-RobotLimitsMixin
- ├── Limit accessors
- ├── Limit projection
- ├── Numeric limit validation
- └── Symbolic limit expressions
-      ├── state_limit_residual_ca(x)
-      └── control_limit_residual_ca(u)
-
-
 RobotModelPinocchio
  └── Full Pinocchio robot model
-      └── combines RobotModelBase, RobotKinematics, RobotDynamics, and RobotLimitsMixin
+      ├── RobotModelBase
+      │    └── model loading
+      │
+      ├── RobotKinematics
+      │    └── FK, Jacobians, COM, feet
+      │
+      ├── RobotDynamics
+      │    └── full-body rigid-body dynamics
+      │
+      ├── SingleRigidBodyDynamics
+      │    └── centroidal reduced-order dynamics
+      │
+      └── RobotLimitsMixin
+           └── limits and constraint helpers
+
+
+
+HELPER/ DATA CONTAINER CLASSES FOR QUADRUPED
+
+FootstepReference
+ ├── foot_positions
+ │    └── stores foothold locations for each foot over the horizon
+ │
+ ├── foot_position(foot_name, k)
+ │    └── returns foothold position for one foot at node k
+ │
+ └── all_foot_positions(k)
+      └── returns foothold dictionary for all feet at node k
+
+
+SwingFootReference
+ └── Swing-foot trajectory storage
+      └── foot_positions
+           └── stores desired swing-foot trajectories for each foot
+
+
+ContactPoint
+ └── Contact metadata storage
+      ├── name
+      │    └── stores user-facing contact name
+      ├── frame_name
+      │    └── stores Pinocchio frame name used for contact
+      └── frame_id
+           └── stores Pinocchio frame ID
+
+
+QUADRUPED FUNCTIONALITY
+
+Quadruped Kinematics
+ ├── Foot/contact kinematics
+ │    ├── foot_position(q, foot_name)
+ │    │    └── computes registered foot position
+ │    ├── foot_linear_velocity(q, v, foot_name)
+ │    │    └── computes registered foot linear velocity
+ │    ├── foot_linear_jacobian(q, foot_name)
+ │    │    └── computes 3 × nv registered foot linear Jacobian
+ │    ├── foot_linear_jacobian_time_variation(q, v, foot_name)
+ │    │    └── NEW: computes 3 × nv dJ/dt for registered foot
+ │    └── all_foot_positions(q)
+ │         └── computes positions of all registered feet
+ |
+ ├── Floating-base helpers
+ │    ├── base_position(q)
+ │    │    └── returns floating-base world position
+ │    │
+ │    ├── base_orientation_matrix(q)
+ │    │    └── returns floating-base rotation matrix
+ │    │
+ │    ├── base_orientation_rpy(q)
+ │    │    └── returns floating-base roll-pitch-yaw angles
+ │    │
+ │    ├── base_linear_velocity(v)
+ │    │    └── returns floating-base linear velocity
+ │    │
+ │    └── base_angular_velocity(v)
+ │         └── returns floating-base angular velocity
+ |
+ └── Footstep validation
+      └── check_foot_contact_kinematics(q_traj, v_traj, contact_schedule)
+           └── checks stance height, stance velocity, and swing-foot clearance
+
+
+ Contact Schedule
+ |── phase_id(k)
+ │    └── returns current trot phase index
+ ├── get_stance_feet(k)
+ │    └── returns feet that should be in stance at node k
+ ├── get_swing_feet(k)
+ │    └── returns feet that should be in swing at node k
+ ├── is_in_contact(foot_name, k)
+ │    └── checks whether a given foot is in stance
+ ├── number_of_stance_feet(k)
+ │    └── returns number of stance feet
+ ├── number_of_swing_feet(k)
+ │    └── returns number of swing feet
+ |── print_schedule(start_node, end_node)
+ |    └── prints stance/swing schedule over a node range
+ |
+ ├── Contact-frame registration
+ │    └── register_contact_frames(contact_frame_names)
+ │         └── registers foot/contact frames for locomotion constraints
+
+
+
+
+QuadrupedSRBDynamics
+ |── inherits ContactSchedule
+ ├── SRB state utilities
+ │    ├── split_srbd_state(x)
+ │    │    └── extracts:
+ │    │         COM position
+ │    │         COM velocity
+ │    │         quaternion
+ │    │         angular velocity
+ │    │
+ │    └── quaternion_derivative(q, ω)
+ │         └── computes quaternion kinematics
+ │
+ ├── Mass and inertia
+ │    ├── total_mass()
+ │    │    └── computes total robot mass
+ │    │
+ │    ├── compute_nominal_centroidal_inertia(q_nominal)
+ │    │    └── computes centroidal inertia from Pinocchio
+ │    │
+ │    ├── set_srbd_inertia(q_nominal)
+ │    │    └── stores fixed SRB inertia
+ │    │
+ │    ├── srbd_inertia_matrix()
+ │    │    └── returns stored inertia
+ │    │
+ │    └── gravity_vector()
+ │         └── returns world gravity vector
+ │
+ ├── Contact geometry
+ │    ├── contact_moment_arms()
+ │    │    └── computes r_i = p_i − c
+ │    │
+ │    ├── net_contact_force()
+ │    │    └── computes Σf_i
+ │    │
+ │    └── net_contact_moment()
+ │         └── computes Σ(r_i × f_i)
+ │
+ ├── SRB continuous dynamics
+ │    ├── srbd_linear_acceleration()
+ │    │    └── computes:
+ │    │         m c̈ = Σf + mg
+ │    │
+ │    ├── srbd_angular_acceleration()
+ │    │    └── computes:
+ │    │         Iω̇ + ω×Iω = Σ(r×f)
+ │    │
+ │    ├── srbd_continuous_dynamics()
+ │    │    └── builds full xdot
+ │    │
+ │    ├── srbd_continuous_dynamics_ca()
+ │    │    └── CasADi symbolic SRB dynamics
+ │    │
+ │    ├── srbd_euler_step()
+ │    │    └── explicit Euler integration
+ │    │
+ │    └── make_srbd_dynamics_function()
+ │         └── CasADi Function:
+ │              xdot = f_srbd(x, λ, footholds)
+ │
+ ├── SRB dynamics residuals
+ │    ├── centroidal_force_balance_residual()
+ │    │
+ │    ├── centroidal_moment_balance_residual()
+ │    │
+ │    ├── srbd_dynamics_residual()
+ │    │
+ │    └── srbd_dynamics_residual_ca()
+ │
+ ├── CasADi helpers
+ │    └── _casadi_cross()
+ │
+ └── Validation
+      ├── validate_srbd_dynamics()
+      │
+      └── srbd_residual_statistics()
+
 
 
 QuadrupedLIPMKinematics
  └── inherits RobotKinematics
       └── adds quadruped-specific walking reference and foot-tip utilities
-
-
-QuadrupedLIPMKinematics
  ├── Foot-tip offset configuration
  │    ├── DEFAULT_QUADRUPED_FOOT_TIP_OFFSETS
  │    └── set_foot_tip_offsets(foot_tip_offsets)
@@ -353,6 +455,32 @@ QuadrupedLIPMKinematics
  │
  ├── Footstep reference generation
  │    └── generate_footstep_reference(...)
+ |
+ ├── SRB foothold generation
+ │    ├── generate_nominal_footholds(q)
+ │    │    └── generates nominal standing footholds from current robot configuration
+ │    │
+ │    ├── generate_trot_foothold_sequence(
+ │    │       contact_schedule,
+ │    │       initial_foot_positions,
+ │    │       desired_forward_velocity,
+ │    │       step_time,
+ │    │       horizon_nodes
+ │    │   )
+ │    │    └── generates fixed footholds used as SRB-OCP parameters
+ │    │
+ │    ├── footholds_at_node(
+ │    │       footstep_reference,
+ │    │       k
+ │    │   )
+ │    │    └── returns foothold dictionary for node k
+ │    │
+ │    └── stance_foot_positions(
+ │            footstep_reference,
+ │            contact_schedule,
+ │            k
+ │        )
+ │         └── returns only stance-foot footholds at node k
  │
  ├── Swing-foot reference generation
  │    ├── generate_swing_foot_reference(...)
@@ -399,16 +527,15 @@ QuadrupedLIPMDynamics
            └── NEW: builds symbolic rollout expression over fixed horizon
 
 
-INHERITANCE STRUCTURE
-
 HelperClass
  ├── RobotLimits
  ├── ContactPoint
  ├── COMReference
  ├── FootstepReference
  ├── SwingFootReference
- └── ContactSchedule
 
+
+INHERITANCE STRUCTURE
 
 RobotModelBase
       ↓
@@ -416,19 +543,11 @@ RobotKinematics
       ↓
 RobotDynamics
       ↓
-RobotLimitsMixin
-      ↓
 RobotModelPinocchio
-
-
-QuadrupedLIPMDynamics
- ├── QuadrupedLIPMKinematics
- │    └── RobotKinematics
- │         └── RobotModelBase
- │
- └── RobotDynamics
-      └── RobotKinematics
-           └── RobotModelBase
+      ↓
+QuadrupedKinematics
+      ↓
+QuadrupedSRBDynamics
 
 
 OVERALL OPTIMAL CONTROL / TRAJECTORY OPTIMIZATION PIPELINE
@@ -448,6 +567,12 @@ RobotDynamics
       ↓
 M(q), h(q,v), g(q), inverse dynamics, centroidal quantities
       ↓
+SingleRigidBodyDynamics
+      ↓
+SRB mass properties
+SRB contact moments
+SRB dynamics residuals
+      ↓
 RobotLimitsMixin
       ↓
 joint limits, velocity limits, torque limits
@@ -457,7 +582,62 @@ RobotModelPinocchio
 general full-body robot model available to OCP
 
 
-QUADRUPED LIPM PLANNING FLOW
+
+FULL OCP FLOW
+
+RobotModelPinocchio
+      │
+      ├────────────────────┐
+      │                    │
+      ▼                    ▼
+
+RobotDynamics      SingleRigidBodyDynamics
+
+(full-body)        (centroidal)
+
+      │                    │
+      │                    │
+      ▼                    ▼
+
+Arm OCP            Quadruped SRB OCP
+
+      │                    │
+
+      ▼                    ▼
+
+q,v,u              COM
+                   orientation
+                   contact forces
+
+      │                    │
+
+      └────────────┬───────┘
+                   │
+
+                   ▼
+
+            Cost Function
+
+                   ▼
+
+             Constraints
+
+                   ▼
+
+             Transcription
+
+                   ▼
+
+                Solver
+
+                   ▼
+
+         Optimized trajectory
+
+
+
+
+SRB TROTTING PLANNING FLOW
 
 RobotModelBase
       ↓
@@ -469,83 +649,86 @@ QuadrupedLIPMKinematics
       ↓
 create_contact_schedule()
       ↓
-ContactSchedule
+generate_trot_foothold_sequence()
       ↓
-generate_com_reference()
-generate_footstep_reference()
-generate_swing_foot_reference()
-      ↓
-COMReference
 FootstepReference
-SwingFootReference
       ↓
-Walking OCP reference targets
+SingleRigidBodyDynamics
+      ↓
+SRB dynamics:
+m c̈ = Σf + mg
+Iω̇ + ω×Iω = Σ(r×f)
+      ↓
+Centroidal OCP
+      ↓
+optimized:
+COM trajectory
+orientation trajectory
+contact-force trajectory
+      ↓
+IK reconstruction
+      ↓
+full-body trajectory
+q(t)
+      ↓
+Gepetto / Meshcat / MuJoCo visualization
 
-SIMPLIFIED LIPM DYNAMICS FLOW
 
-ContactSchedule
-      ↓
-CoP / support-foot choice
-      ↓
-QuadrupedLIPMDynamics
-      ↓
-lipm_natural_frequency()
-      ↓
-lipm_acceleration()
-      ↓
-lipm_continuous_dynamics()
-      ↓
-lipm_euler_step()
-      ↓
-lipm_rollout()
-      ↓
-planned COM trajectory
-      ↓
-OCP state/reference constraints
 
-FULL OCP FLOW
+pinocchio_kin_dyn.py now supports
+three levels of robot modeling.
 
-QuadrupedLIPMDynamics
-+ 
+Level 1
+--------
+Full-body kinematics
+
+RobotKinematics
+
+Provides:
+FK
+Jacobians
+COM
+Foot positions
+
+Level 2
+--------
+Full-body dynamics
+
 RobotDynamics
-      ↓
-reference generation
-      ↓
-cost function
-      ↓
-constraint set
-      ↓
-transcription strategy
-      ↓
-solver
-      ↓
-optimized trajectory
-q(t), v(t), u(t), λ(t)
-      ↓
-inverse-dynamics validation
-      ↓
-MuJoCo validation / playback / rollout
 
+Provides:
+M(q)
+h(q,v)
+RNEA
+ABA
+Centroidal quantities
 
-SUMMARY
+Used for:
+Manipulator OCP
+Inverse dynamics
+Whole-body control
 
-pinocchio_kin_dyn.py now has two roles:
+Level 3
+--------
+Reduced-order centroidal dynamics
 
-1. General Pinocchio robot functionality
-   ├── load robot models,
-   ├── compute kinematics,
-   ├── compute dynamics,
-   ├── handle limits,
-   └── validate contact/dynamics quantities.
+SingleRigidBodyDynamics
 
-2. Quadruped LIPM-specific simplified planning
-   ├── create trot contact schedules,
-   ├── generate COM references,
-   ├── generate footstep references,
-   ├── generate swing-foot references,
-   └── simulate simplified LIPM CoM dynamics.
+Provides:
+m c̈ = Σf + mg
 
-RobotModelPinocchio is the general full-body model.
+Iω̇ + ω×Iω = Σ(r×f)
 
-QuadrupedLIPMDynamics is the quadruped-specific reduced-order model that 
-still inherits the general Pinocchio kinematics and dynamics functionality.
+Used for:
+SRB trajectory optimization
+Quadruped gait optimization
+MPC
+Centroidal planning
+
+QuadrupedLIPMKinematics
+remains a reference generator.
+
+RobotModelPinocchio
+remains the common full-body
+Pinocchio backend used by all
+three modeling levels.

@@ -1,7 +1,7 @@
 CostFunctionBase
  ├── Robot/model storage
  │    ├── __init__(robot_model)
- │    │    └── stores robot_model, nq, nv, nx, nu
+ │    │    └── stores robot_model, nq, nv, nx, nu, nx_srbd
  │
  ├── Numeric validation helpers
  │    ├── as_vector(value, expected_size, name)
@@ -14,8 +14,15 @@ CostFunctionBase
  │         └── checks whether value is CasADi SX, MX, or DM
  │
  ├── State helpers
- │    └── split_state(x)
- │         └── splits numeric or symbolic state into q and v
+ │    ├── split_state(x)
+ │    │    └── splits full-body state into q and v
+ │    │
+ │    └── split_srbd_state(x)
+ │         └── splits SRB state into:
+ │              COM position
+ │              COM velocity
+ │              base quaternion
+ │              angular velocity
  │
  ├── Cost primitive helpers
  │    └── quadratic_cost(error, weight)
@@ -23,182 +30,306 @@ CostFunctionBase
  │
  └── Reference helpers
       └── get_reference_at_node(reference, k, name)
-           └── extracts the kth reference from arrays or dictionaries
+           └── extracts kth reference from trajectory references
 
 
-QuadrupedCostWeights
- ├── Weight storage
+QuadrupedSRBTrotWeights
+ ├── COM tracking weights
  │    ├── w_com_tracking
  │    │    └── weights COM position tracking
+ │    │
  │    ├── w_com_velocity
  │    │    └── weights COM velocity tracking
- │    ├── w_cop_tracking
- │    │    └── weights CoP/contact-center tracking
- │    ├── w_contact_force
- │    │    └── weights contact-force magnitude
- │    ├── w_force_regularization
- │    │    └── weights contact-force regularization
- │    ├── w_force_rate
- │    │    └── weights contact-force smoothing across nodes
- │    ├── w_control_regularization
- │    │    └── weights actuator effort regularization
- │    ├── w_swing_foot_tracking
- │    │    └── weights swing-foot reference tracking
- │    ├── w_foot_clearance
- │    │    └── weights swing-foot ground-clearance violation
+ │    │
+ │    └── w_com_height
+ │         └── weights COM height tracking
+ │
+ ├── Base motion tracking weights
  │    ├── w_base_orientation
- │    │    └── weights floating-base orientation tracking
- │    ├── w_joint_regularization
- │    │    └── weights deviation from nominal joint posture
- │    ├── w_terminal_forward_distance
- │    │    └── weights final forward-distance objective
- │    └── w_energy_like
- │         └── weights torque × velocity power-like effort
+ │    │    └── weights base quaternion tracking
+ │    │
+ │    └── w_angular_velocity
+ │         └── weights base angular velocity tracking
+ │
+ ├── Contact-force regularization weights
+ │    ├── w_contact_force_regularization
+ │    │    └── weights contact-force magnitude regularization
+ │    │
+ │    └── w_force_rate
+ │         └── weights contact-force smoothing across nodes
+ │
+ └── Terminal weights
+      ├── w_terminal_forward_distance
+      │    └── weights desired forward progress
+      │
+      └── w_terminal_orientation
+           └── weights final base orientation objective
 
 
-QuadrupedCostTargets
- ├── Reference storage
+QuadrupedSRBTrotTargets
+ ├── COM references
  │    ├── com_ref
  │    │    └── stores desired COM position trajectory
+ │    │
  │    ├── com_velocity_ref
  │    │    └── stores desired COM velocity trajectory
- │    ├── cop_ref
- │    │    └── stores desired CoP/contact-center trajectory
- │    ├── swing_foot_ref
- │    │    └── stores desired swing-foot trajectories by foot name
+ │    │
+ │    └── com_height_ref
+ │         └── stores desired COM height trajectory
+ │
+ ├── Base references
  │    ├── base_orientation_ref
- │    │    └── stores desired floating-base orientation
- │    ├── q_nominal
- │    │    └── stores nominal full-body configuration
- │    ├── target_forward_distance
- │    │    └── stores desired terminal x-direction displacement
- │    └── swing_clearance
- │         └── stores minimum desired swing-foot clearance
+ │    │    └── stores desired base quaternion trajectory
+ │    │
+ │    ├── angular_velocity_ref
+ │    │    └── stores desired angular velocity trajectory
+ │    │
+ │    └── terminal_base_orientation_ref
+ │         └── stores desired final base orientation
+ │
+ └── Terminal objectives
+      └── target_forward_distance
+           └── stores desired terminal forward displacement
 
 
-QuadrupedRunningCost
- ├── High-priority tracking costs
+QuadrupedSRBRunningCost
+ ├── COM tracking costs
  │    ├── com_tracking_cost(com_position, com_ref, weights)
  │    │    └── penalizes COM position error
+ │    │
  │    ├── com_velocity_cost(com_velocity, com_velocity_ref, weights)
  │    │    └── penalizes COM velocity error
- │    ├── swing_foot_tracking_cost(foot_positions, swing_foot_ref, contact_schedule, k, weights)
- │    │    └── penalizes swing-foot tracking error during swing phase
- │    └── foot_clearance_cost(foot_positions, contact_schedule, k, targets, weights, ground_height)
- │         └── penalizes swing feet below clearance height
+ │    │
+ │    └── com_height_cost(com_position, com_height_ref, weights)
+ │         └── penalizes COM height error
  │
- ├── Medium-priority posture/contact costs
- │    ├── cop_tracking_cost(cop_xy, cop_ref, weights)
- │    │    └── penalizes CoP/contact-center tracking error
+ ├── Base tracking costs
+ │    ├── base_orientation_cost(base_quaternion, base_orientation_ref, weights)
+ │    │    └── penalizes quaternion tracking error
+ │    │
+ │    └── angular_velocity_cost(angular_velocity, angular_velocity_ref, weights)
+ │         └── penalizes angular velocity error
+ │
+ ├── Contact-force costs
  │    ├── contact_force_regularization_cost(contact_forces, weights)
  │    │    └── penalizes large contact forces
- │    ├── base_orientation_cost(q, base_orientation_ref, weights)
- │    │    └── penalizes floating-base orientation error
- │    └── joint_regularization_cost(q, q_nominal, weights)
- │         └── penalizes deviation from nominal joint posture
- │
- ├── Low-priority smoothness/effort costs
- │    ├── contact_force_rate_cost(contact_forces, previous_contact_forces, weights)
- │    │    └── penalizes contact-force changes between nodes
- │    ├── control_regularization_cost(u, weights)
- │    │    └── penalizes actuator control magnitude
- │    └── energy_like_cost(u, v, weights)
- │         └── penalizes approximate actuator power-like effort
+ │    │
+ │    └── contact_force_rate_cost(contact_forces, previous_contact_forces, weights)
+ │         └── penalizes contact-force changes between nodes
  │
  └── Total running cost
-      └── quadruped_running_cost(k, x, u, contact_forces, previous_contact_forces, contact_schedule, targets, weights, ...)
-           └── combines all active per-node running-cost terms
+      └── quadruped_running_cost(
+             k,
+             x,
+             contact_forces,
+             previous_contact_forces,
+             targets,
+             weights
+         )
+           └── combines all active SRB running-cost terms
 
 
-QuadrupedTerminalCost
+QuadrupedSRBTerminalCost
  ├── Terminal COM objective
- │    └── terminal_com_position_cost(terminal_com_position, terminal_com_ref, weights)
+ │    └── terminal_com_position_cost(
+ │           terminal_com_position,
+ │           terminal_com_ref,
+ │           weights
+ │       )
  │         └── penalizes final COM position error
  │
- ├── Terminal forward-distance objective
- │    └── terminal_forward_distance_cost(terminal_com_position, initial_com_position, target_forward_distance, weights)
- │         └── penalizes final achieved forward displacement error
+ ├── Terminal forward-progress objective
+ │    └── terminal_forward_distance_cost(
+ │           terminal_com_position,
+ │           initial_com_position,
+ │           target_forward_distance,
+ │           weights
+ │       )
+ │         └── penalizes final forward displacement error
+ │
+ ├── Terminal orientation objective
+ │    └── terminal_orientation_cost(
+ │           terminal_base_quaternion,
+ │           terminal_base_orientation_ref,
+ │           weights
+ │       )
+ │         └── penalizes final base orientation error
  │
  └── Total terminal cost
-      └── quadruped_terminal_cost(x_terminal, targets, weights, initial_com_position, terminal_com_position)
-           └── combines all active final-node costs
+      └── quadruped_terminal_cost(
+             x_terminal,
+             targets,
+             weights,
+             initial_com_position
+         )
+           └── combines all active terminal-cost terms
 
 
-QuadrupedCostFunction
- ├── Combined quadruped cost interface
- │    └── inherits running and terminal cost methods
- │         └── exposes one cost-function object for A1 flat-ground trotting OCP
+QuadrupedSRBTrotCostFunction
+ ├── Combined SRB trot cost interface
+ │    ├── inherits:
+ │    │    ├── QuadrupedSRBRunningCost
+ │    │    └── QuadrupedSRBTerminalCost
+ │    │
+ │    └── exposes one centroidal SRB trotting cost object
+ │
+ └── Total trajectory cost
+      └── total_cost(
+             X,
+             contact_force_traj,
+             targets,
+             weights
+         )
+           └── sums running costs and terminal cost
 
-For a1 walking:
-High priority
+
+SRB Trotting Cost Priorities
+
+High Priority
  ├── COM position tracking
  ├── COM velocity tracking
- ├── swing-foot tracking
- ├── foot clearance
- └── terminal forward distance
+ ├── COM height tracking
+ ├── Base orientation tracking
+ ├── Angular velocity tracking
+ └── Terminal forward displacement
 
-Medium priority
- ├── contact force regularization
- ├── CoP/contact-center tracking
- ├── base orientation tracking
- └── joint regularization
+Medium Priority
+ ├── Contact-force regularization
+ ├── Contact-force rate smoothing
+ └── Terminal orientation objective
 
-Low priority
- ├── control regularization
- ├── force-rate smoothing
- └── energy-like penalty
+Low Priority
+ └── Additional regularization terms (future extensions)
 
 
-Inheritance:
+Inheritance
 
 CostFunctionBase
       ↑
       │
-QuadrupedRunningCost
+QuadrupedSRBRunningCost
       ↑
       │
-QuadrupedCostFunction
+QuadrupedSRBTrotCostFunction
 
 
 CostFunctionBase
       ↑
       │
-QuadrupedTerminalCost
+QuadrupedSRBTerminalCost
       ↑
       │
-QuadrupedCostFunction
+QuadrupedSRBTrotCostFunction
 
+
+Centroidal SRB OCP Pipeline
 
 Robot model file
 URDF / MJCF
       ↓
 pinocchio_kin_dyn.py
-RobotModelBase / RobotKinematics / RobotDynamics / QuadrupedLIPMDynamics
+RobotModelBase
       ↓
-robot quantities
-COM, feet, Jacobians, limits, LIPM references
+RobotKinematics
+      ↓
+RobotDynamics
+      ↓
+SingleRigidBodyDynamics
+      ↓
+SRB quantities
+
+COM
+orientation
+angular velocity
+contact-force dynamics
+
       ↓
 cost_function.py
-QuadrupedCostTargets + QuadrupedCostWeights
+
+QuadrupedSRBTrotTargets
++
+QuadrupedSRBTrotWeights
+
       ↓
-QuadrupedCostFunction
+
+QuadrupedSRBTrotCostFunction
+
       ↓
-running cost at each node
-Lₖ(xₖ, uₖ, λₖ)
+
+Running Cost
+
+Lₖ(xₖ, λₖ)
+
       ↓
-terminal cost at final node
-Φ(x_N)
+
+Terminal Cost
+
+Φ(xN)
+
       ↓
+
 constraint_set.py
-dynamics, contact, friction, limits
+
+SRB dynamics constraints
+
+m c̈ = Σf + mg
+
+Iω̇ + ω×Iω = Σ(r×f)
+
+friction cones
+
+contact schedule
+
+reachability
+
+COM-height bounds
+
+vertical-force limits
+
       ↓
-transcription.py
-multiple shooting / direct collocation
+
+transcription_strategy.py
+
+multiple shooting
+
+direct collocation
+
       ↓
+
 solver.py
-CasADi NLP + IPOPT
+
+CasADi NLP
+
+IPOPT
+
       ↓
-optimized trajectory
-q(t), v(t), u(t), λ(t)
+
+Optimized Centroidal Trajectory
+
+COM(t)
+
+orientation(t)
+
+ω(t)
+
+λ(t)
+
       ↓
-animation / MuJoCo playback
+
+IK Reconstruction
+
+footstep targets
+
+swing trajectories
+
+joint configuration recovery
+
+      ↓
+
+Full-body trajectory
+
+q(t)
+
+      ↓
+
+Gepetto / Meshcat / MuJoCo visualization
