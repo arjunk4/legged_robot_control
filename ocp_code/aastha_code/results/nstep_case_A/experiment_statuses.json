@@ -1,0 +1,79 @@
+[
+  {
+    "case": "A",
+    "N_step": 10,
+    "status": "complete",
+    "message": "Complete outputs passed aggregate validation.",
+    "worker_return_code": 0
+  },
+  {
+    "case": "A",
+    "N_step": 11,
+    "status": "complete",
+    "message": "Complete outputs passed aggregate validation.",
+    "worker_return_code": 0
+  },
+  {
+    "case": "A",
+    "N_step": 12,
+    "status": "complete",
+    "message": "Complete outputs passed aggregate validation.",
+    "worker_return_code": 0
+  },
+  {
+    "case": "A",
+    "N_step": 13,
+    "status": "complete",
+    "message": "Complete outputs passed aggregate validation.",
+    "worker_return_code": 0
+  },
+  {
+    "case": "A",
+    "N_step": 14,
+    "status": "complete",
+    "message": "Complete outputs passed aggregate validation.",
+    "worker_return_code": 0
+  },
+  {
+    "case": "A",
+    "N_step": 15,
+    "status": "complete",
+    "message": "Complete outputs passed aggregate validation.",
+    "worker_return_code": 0
+  },
+  {
+    "case": "A",
+    "N_step": 16,
+    "status": "complete",
+    "message": "Complete outputs passed aggregate validation.",
+    "worker_return_code": 0
+  },
+  {
+    "case": "A",
+    "N_step": 17,
+    "status": "solver_failed",
+    "message": "Error in Opti::solve [OptiNode] at .../casadi/core/optistack.cpp:217:\n.../casadi/core/optistack_internal.cpp:1334: Assertion \"return_success(accept_limit)\" failed:\nSolver failed. You may use opti.debug.value to investigate the latest values of variables. return_status is '1'",
+    "worker_return_code": 2
+  },
+  {
+    "case": "A",
+    "N_step": 18,
+    "status": "complete",
+    "message": "Complete outputs passed aggregate validation.",
+    "worker_return_code": 0
+  },
+  {
+    "case": "A",
+    "N_step": 19,
+    "status": "incomplete",
+    "message": "Single-experiment worker started; outputs are not complete yet.",
+    "worker_return_code": null
+  },
+  {
+    "case": "A",
+    "N_step": 20,
+    "status": "incomplete",
+    "message": "Required successful trajectory, metrics, or trajectory plots are missing.",
+    "worker_return_code": 3
+  }
+]

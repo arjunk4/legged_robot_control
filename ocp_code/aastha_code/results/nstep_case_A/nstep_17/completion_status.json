@@ -1,0 +1,18 @@
+{
+  "case": "A",
+  "N_step": 17,
+  "status": "solver_failed",
+  "message": "Error in Opti::solve [OptiNode] at .../casadi/core/optistack.cpp:217:\n.../casadi/core/optistack_internal.cpp:1334: Assertion \"return_success(accept_limit)\" failed:\nSolver failed. You may use opti.debug.value to investigate the latest values of variables. return_status is '1'",
+  "worker_return_code": 2,
+  "trajectory_json": "trajectory.json",
+  "expected_plot_files": [
+    "joint_angles.png",
+    "floating_base_trajectory.png",
+    "base_and_joint_velocities.png",
+    "joint_torques.png",
+    "stance_contact_forces.png",
+    "base_orientation_error.png",
+    "base_world_linear_velocity.png",
+    "base_angular_velocity.png"
+  ]
+}

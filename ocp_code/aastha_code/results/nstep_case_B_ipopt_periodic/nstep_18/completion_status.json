@@ -1,0 +1,19 @@
+{
+  "case": "B",
+  "N_step": 18,
+  "formulation": "ipopt_periodic",
+  "status": "incomplete",
+  "message": "Single-experiment worker started; outputs are not complete yet.",
+  "worker_return_code": null,
+  "trajectory_json": "trajectory.json",
+  "expected_plot_files": [
+    "joint_angles.png",
+    "floating_base_trajectory.png",
+    "base_and_joint_velocities.png",
+    "joint_torques.png",
+    "stance_contact_forces.png",
+    "base_orientation_error.png",
+    "base_world_linear_velocity.png",
+    "base_angular_velocity.png"
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "case": "A",
+  "N_step": 13,
+  "status": "complete",
+  "message": "Trajectory JSON, metrics, and all plots are complete.",
+  "worker_return_code": 0,
+  "trajectory_json": "trajectory.json",
+  "expected_plot_files": [
+    "joint_angles.png",
+    "floating_base_trajectory.png",
+    "base_and_joint_velocities.png",
+    "joint_torques.png",
+    "stance_contact_forces.png",
+    "base_orientation_error.png",
+    "base_world_linear_velocity.png",
+    "base_angular_velocity.png"
+  ]
+}

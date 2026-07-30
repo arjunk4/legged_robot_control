@@ -1,0 +1,1 @@
+case,N_step,dt_fixed,phase_duration_s,cycle_duration_s,gait_frequency_hz,num_cycles,solver_iteration_count,solve_time_s,final_objective_value

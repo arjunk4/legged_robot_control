@@ -1,0 +1,41 @@
+{
+  "case": "B",
+  "expected_n_steps": [
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20
+  ],
+  "complete_n_steps": [],
+  "solver_failed_n_steps": [],
+  "postprocessing_failed_n_steps": [],
+  "worker_crashed_n_steps": [],
+  "incomplete_n_steps": [],
+  "missing_n_steps": [
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20
+  ],
+  "aggregate_record_count": 0,
+  "aggregate_metrics_json": "aggregate_metrics.json",
+  "aggregate_metrics_csv": "aggregate_metrics.csv",
+  "comparison_plot_files": [],
+  "comparison_plot_count": 0,
+  "case_complete": false,
+  "case_complete_except_documented_solver_failures": false
+}
